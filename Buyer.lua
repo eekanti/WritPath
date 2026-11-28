@@ -308,6 +308,7 @@ local function Render()
       if p.stack then status = status .. GREY .. ("\nCheaper per unit: a stack of %d at %s each (%s).|r"):format(p.stack.qty, Coins(p.stack.unit), Coins(p.stack.total)) end
       main = "Buy @ " .. Shade(p.total, Expected(it, math.min(p.qty, Need(it)))) .. Coins(p.total) .. "|r"
       alt = "Skip"
+      if state.busy then status, main = W_ .. "The auction house is busy: click again in a moment.|r\n" .. status, "Wait..." end
     elseif ph == "over" then
       if p.qty > Need(it) then
         status = W_ .. ("Only sold as a stack of %d for %s (you need %d): more than %d%% over the %s the plan expected."):format(
@@ -371,7 +372,7 @@ local function Entry(id) for _, it in ipairs(List()) do if it.id == id and Need(
 
 local Decide
 function Search(target)
-  state.pick, state.sendBuy = nil, false
+  state.pick, state.sendBuy, state.busy = nil, false, nil
   if target then state.it = target else state.i, state.it = NextItem() end
   if not state.it then state.phase = "done"; Render(); return end
   local c = cache[state.it.id]
@@ -547,9 +548,11 @@ end
 
 -- the game takes one auction house message at a time and drops one sent while it's busy (a lookup ahead still
 -- out), so a purchase waits its turn: SendBuy runs when the auction house is ready (OnUpdate)
+-- PlaceBid needs your click (the game blocks it from OnUpdate or a timer), so an auction is bid on only from the
+-- click itself: when the auction house is busy then, the button asks for another click once it's free
 local function SendBuy()
   local p = state.pick
-  state.sendBuy, state.since = false, GetTime()
+  state.sendBuy, state.since, state.busy = false, GetTime(), nil
   if p.kind == "item" then
     pending[p.auctionID] = { it = state.it, qty = p.qty, paid = p.total }
     C_AuctionHouse.PlaceBid(p.auctionID, p.bid or p.total)
@@ -564,7 +567,10 @@ local function Buy()
   NoteSeen(state.it, p)
   if p.kind == "item" or p.kind == "commodity" then
     state.phase = p.kind == "item" and "buying" or "quote"
-    if p.kind == "item" then state.paid = p.total end
+    if p.kind == "item" then
+      if not Ready() then state.phase, state.busy = "ready", true; Render(); return end   -- click again when it's free
+      state.paid = p.total
+    end
     state.sendBuy = true
     if Ready() then SendBuy() end
   else
@@ -807,7 +813,8 @@ end))
 -- queries go out as soon as the auction house allows one (the item on the button first, then the ones
 -- ahead); a purchase that's never confirmed stops and asks
 ev:SetScript("OnUpdate", WritPath_Timed("buyer update", function()
-  if state.sendBuy and state.it and state.pick then
+  if state.busy and Ready() then state.busy = nil; Render() end   -- an auction can be bid on again: say so
+  if state.sendBuy and state.it and state.pick and state.pick.kind ~= "item" then
     if Ready() then SendBuy() end
   elseif queued and state.it and Ready() then
     queued, waiting, askedAt = false, true, GetTime()
