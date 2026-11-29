@@ -370,8 +370,31 @@ local FRESH, LOOKAHEAD = 45, 200        -- seconds an advance lookup stays good;
 
 local function Entry(id) for _, it in ipairs(List()) do if it.id == id and Need(it) > 0 and not it.skipped then return it end end end
 
-local Decide
+-- The game ignores a search for an item whose data it hasn't loaded yet (after a login or /reload, most of them), so
+-- every item on the list is loaded first and searched as soon as it's in (1.20.7). One that never loads is searched
+-- anyway after LOAD_WAIT seconds: what you need is always looked up.
+local LOAD_WAIT = 10
+local loadAsked = {}       -- [item id] = when its data was first asked for
+local holdUntil = 0        -- the item on the button waits until then, so the others get their turn
+local retried = {}         -- [item id] = empty answers that weren't an answer yet
+local nameDirty = false    -- an item's name came in: show it
+local function LoadItem(id)
+  if loadAsked[id] then return end
+  loadAsked[id] = GetTime()
+  if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+end
+local function HasData(id)   -- (asking also loads it)
+  return not (MODERN and C_AuctionHouse.GetItemKeyInfo) or C_AuctionHouse.GetItemKeyInfo(C_AuctionHouse.MakeItemKey(id)) ~= nil
+end
+local function Loaded(id)
+  LoadItem(id)
+  return HasData(id) or GetTime() - loadAsked[id] > LOAD_WAIT
+end
+
+local Decide, PlanAhead
 function Search(target)
+  holdUntil = 0
+  if browseFor and browseFor ~= aheadWaiting then variants[browseFor], browseFor = nil, nil end   -- left half way: start over next time
   state.pick, state.sendBuy, state.busy = nil, false, nil
   if target then state.it = target else state.i, state.it = NextItem() end
   if not state.it then state.phase = "done"; Render(); return end
@@ -381,20 +404,21 @@ function Search(target)
     Decide(c.pick or nil)
   else
     state.phase = "searching"; queued, waiting = true, false
+    PlanAhead()   -- the others are looked up meanwhile if this one isn't loaded yet
     Render()
   end
 end
 WritPath_BuyerRefresh = function() if panel and panel:IsShown() then Search() end end
 
 -- the next few items without an answer yet
-local function PlanAhead()
+function PlanAhead()
   ahead = {}
   if not MODERN then return end
   -- everything on the list not looked up yet (so the list's total fills in), the items after this one first
   local after, before, started = {}, {}, false
   for _, it in ipairs(List()) do
     if it == state.it then started = true
-    elseif not it.skipped and Need(it) > 0 and not (cache[it.id] and GetTime() - cache[it.id].t < FRESH) and seen[it.id] == nil then
+    elseif it.id ~= aheadWaiting and not it.skipped and Need(it) > 0 and not (cache[it.id] and GetTime() - cache[it.id].t < FRESH) and seen[it.id] == nil then
       if started then after[#after + 1] = it.id else before[#before + 1] = it.id end
     end
   end
@@ -403,7 +427,7 @@ local function PlanAhead()
 end
 function JumpTo(it)
   local ph = state.phase
-  if ph == "searching" or ph == "buying" or ph == "quote" or ph == "confirm" then return end
+  if ph == "buying" or ph == "quote" or ph == "confirm" then return end
   if it.skipped or Need(it) == 0 then return end
   Search(it)
 end
@@ -492,6 +516,20 @@ local function ChooseClassic()
 end
 
 -- an answer came in: for the item on the button, or one looked up in advance
+-- the game sometimes answers before it has the results: look again (twice, or for as long as the item isn't loaded)
+-- rather than take it for "none listed", which drops the item from the plan
+local function TooSoon(id, key)
+  if not C_AuctionHouse.HasSearchResults or C_AuctionHouse.HasSearchResults(key) then return false end
+  local n = (retried[id] or 0) + 1
+  if n > 2 and HasData(id) then return false end
+  retried[id] = n
+  if waiting and state.it and state.it.id == id then queued, waiting, holdUntil = true, false, GetTime() + (n > 2 and 2 or 0.5)
+  elseif aheadWaiting == id then
+    aheadWaiting = nil
+    if n <= 2 then ahead[#ahead + 1] = id end   -- else looked up when you get to it
+  end
+  return true
+end
 local function Answer(id, choose)
   if waiting and state.it and state.it.id == id then
     waiting = false
@@ -499,7 +537,10 @@ local function Answer(id, choose)
   elseif aheadWaiting == id then
     aheadWaiting = nil
     local it = Entry(id)
-    if it then
+    if it and it == state.it and state.phase == "searching" then   -- you went to it meanwhile
+      queued, waiting = false, false
+      Decide(choose(it) or nil)
+    elseif it then
       local pk = choose(it)
       cache[id] = { pick = pk, t = GetTime() }
       seen[id] = pk or false
@@ -641,7 +682,8 @@ if MODERN then
                        "ITEM_SEARCH_RESULTS_ADDED", "COMMODITY_PRICE_UPDATED",
                        "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED",
                        "COMMODITY_PRICE_UNAVAILABLE", "COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED",
-                       "AUCTION_HOUSE_PURCHASE_COMPLETED", "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" }) do pcall(ev.RegisterEvent, ev, e) end
+                       "AUCTION_HOUSE_PURCHASE_COMPLETED", "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED",
+                       "ITEM_KEY_ITEM_INFO_RECEIVED", "GET_ITEM_INFO_RECEIVED" }) do pcall(ev.RegisterEvent, ev, e) end
 else
   ev:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
 end
@@ -660,6 +702,8 @@ function WritPath_BuyerOpen(newList)
   for _, it in ipairs(List()) do it.skipped = nil end
   cache, ahead, aheadWaiting, seen, scrollOff = {}, {}, nil, {}, 0
   variants, browseFor = {}, nil
+  loadAsked, retried, holdUntil = {}, {}, 0
+  for _, it in ipairs(List()) do if Need(it) > 0 then LoadItem(it.id) end end
   if not newList then boughtThisVisit = false end
   -- only when the planner left you something to buy; an empty or finished list stays out of the way
   if not NextItem() then panel:Hide(); return end
@@ -688,6 +732,8 @@ ev:SetScript("OnEvent", WritPath_Timed("buyer events", function(_, event, a1, a2
         replanOwed = false; C_Timer.After(1, WritPath_ReplanFromBags)
       end
     end
+  elseif event == "ITEM_KEY_ITEM_INFO_RECEIVED" or event == "GET_ITEM_INFO_RECEIVED" then
+    nameDirty = true
   elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
     -- a buyout went through: credit the item that auction was for, even if the panel has moved on
     local p = pending[a1]
@@ -720,6 +766,7 @@ ev:SetScript("OnEvent", WritPath_Timed("buyer events", function(_, event, a1, a2
     if ours and C_AuctionHouse.HasFullCommoditySearchResults and not C_AuctionHouse.HasFullCommoditySearchResults(a1) then
       C_AuctionHouse.RequestMoreCommoditySearchResults(a1); return
     end
+    if ours and TooSoon(a1, C_AuctionHouse.MakeItemKey(a1)) then return end
     Answer(a1, function(it) return ChooseCommodity(it, a1) end)
   elseif event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_ADDED" then
     if a1 and a1.itemID then
@@ -728,10 +775,17 @@ ev:SetScript("OnEvent", WritPath_Timed("buyer events", function(_, event, a1, a2
         C_AuctionHouse.RequestMoreItemSearchResults(a1); return
       end
       local id = a1.itemID
+      if ours and not variants[id] and TooSoon(id, a1) then return end
       if ours and not variants[id] and (C_AuctionHouse.GetNumItemSearchResults(a1) or 0) == 0 and C_AuctionHouse.SendBrowseQuery then
         -- nothing under the plain item: it may come with random suffixes. Browse by name for them.
+        local name = ItemName(id)
+        if not name then   -- no name yet (an empty one would browse the whole auction house): again in a moment
+          if waiting and state.it.id == id then queued, waiting, holdUntil = true, false, GetTime() + 1.5
+          else aheadWaiting = nil end   -- looked up when you get to it
+          return
+        end
         variants[id], browseFor = "browsing", id
-        C_AuctionHouse.SendBrowseQuery({ searchString = ItemName(id) or "", sorts = {}, filters = {}, itemClassFilters = {} })
+        C_AuctionHouse.SendBrowseQuery({ searchString = name, sorts = {}, filters = {}, itemClassFilters = {} })
         return
       end
       Answer(id, function(it) return ChooseItem(it, a1) end)
@@ -813,19 +867,28 @@ end))
 -- queries go out as soon as the auction house allows one (the item on the button first, then the ones
 -- ahead); a purchase that's never confirmed stops and asks
 ev:SetScript("OnUpdate", WritPath_Timed("buyer update", function()
+  if nameDirty then nameDirty = false; if panel and panel:IsShown() then Render() end end
   if state.busy and Ready() then state.busy = nil; Render() end   -- an auction can be bid on again: say so
   if state.sendBuy and state.it and state.pick and state.pick.kind ~= "item" then
     if Ready() then SendBuy() end
-  elseif queued and state.it and Ready() then
+  elseif queued and state.it and GetTime() >= holdUntil and Ready() and Loaded(state.it.id) then
     queued, waiting, askedAt = false, true, GetTime()
     SendQuery(state.it.id)
-  elseif waiting and state.phase == "searching" and GetTime() - askedAt > 6 then
-    queued, waiting = true, false   -- no answer: the lookup was lost, ask again
-  elseif MODERN and not queued and not waiting and not aheadWaiting and #ahead > 0 and Ready()
-         and state.phase ~= "buying" and state.phase ~= "quote" and state.phase ~= "confirm" then
-    aheadWaiting, aheadAt = table.remove(ahead, 1), GetTime()
-    SendQuery(aheadWaiting)
-  elseif aheadWaiting and GetTime() - aheadAt > 6 then
+  elseif waiting and state.phase == "searching" and GetTime() - askedAt > (browseFor == state.it.id and 20 or 6) then
+    queued, waiting = true, false   -- no answer: the lookup was lost, ask again (the others first, if any wait)
+    if browseFor == state.it.id then variants[browseFor], browseFor = nil, nil end
+    if #ahead > 0 then holdUntil = GetTime() + 1 end
+  elseif MODERN and not waiting and not aheadWaiting and #ahead > 0
+         and state.phase ~= "buying" and state.phase ~= "quote" and state.phase ~= "confirm" and Ready() then
+    for i, id in ipairs(ahead) do   -- the first one that's loaded
+      if Loaded(id) then
+        aheadWaiting, aheadAt = table.remove(ahead, i), GetTime()
+        SendQuery(aheadWaiting)
+        break
+      end
+    end
+  elseif aheadWaiting and GetTime() - aheadAt > (browseFor == aheadWaiting and 20 or 6) then
+    if browseFor == aheadWaiting then variants[browseFor], browseFor = nil, nil end
     aheadWaiting = nil   -- never answered: let the rest go on (it's looked up when you get to it)
   end
   if (state.phase == "buying" or state.phase == "quote") and GetTime() - (state.since or 0) > 8 then
