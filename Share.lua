@@ -95,7 +95,8 @@ local function Gone(name)
   end
 end
 local function Ours(msg)   -- a "no player named" line caused by WritPath's own whisper in the last minute
-  local who = type(msg) == "string" and msg:match(NOT_FOUND)
+  msg = WritPath_Text(msg)   -- nil when the game hides the line (a secret): then it isn't ours to judge
+  local who = msg and msg:match(NOT_FOUND)
   local at = who and whispered[Short(who)]
   return at and GetTime() - at < 60, who
 end
@@ -277,7 +278,7 @@ ev:RegisterEvent("CHAT_MSG_ADDON")
 ev:RegisterEvent("CHAT_MSG_SYSTEM")
 ev:SetScript("OnEvent", WritPath_Timed("sharing", function(_, event, prefix, msg, _, sender)
   if event == "CHAT_MSG_SYSTEM" then
-    local text = type(prefix) == "string" and prefix or ""   -- a system line's text comes first
+    local text = WritPath_Text(prefix) or ""   -- a system line's text comes first (the game can hide it: a secret)
     local who = text:match(NOT_FOUND) or text:match(OFFLINE)
     if who then Gone(who) end
     return
