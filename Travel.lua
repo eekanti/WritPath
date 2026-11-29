@@ -666,12 +666,16 @@ T.UnsafeAlong = UnsafeAlong
 local function ZoneName(m) local i = MapInfo(m); return i and i.name or "?" end
 -- looked up for every place on the travel map, for every leg the planner times: a table built once (1.17.0), not
 -- a walk through the list each time
-local noRoadSet
+-- (a third value, "H" or "A": only that faction has no road there, and NoRoad says "faction": not even one you rode
+-- yourself counts, since what you learn is kept for the whole account)
+local noRoadSet, noRoadFor
 local function NoRoad(a, b)
-  if not noRoadSet then
-    noRoadSet = {}
+  local mine = UnitFactionGroup("player") == "Horde" and "H" or "A"
+  if not noRoadSet or noRoadFor ~= mine then
+    noRoadSet, noRoadFor = {}, mine
     for _, r in ipairs(WritPath_Data and WritPath_Data.noRoad or {}) do
-      noRoadSet[r[1] .. ":" .. r[2]], noRoadSet[r[2] .. ":" .. r[1]] = true, true
+      local v = not r[3] and true or r[3] == mine and "faction"
+      if v then noRoadSet[r[1] .. ":" .. r[2]], noRoadSet[r[2] .. ":" .. r[1]] = v, v end
     end
   end
   return noRoadSet[a .. ":" .. b] or false
@@ -755,7 +759,7 @@ function T.Build()
   -- straight there is what the path goes around
   local paths, ends = {}, {}
   for _, c in ipairs(WritPath_Data and WritPath_Data.paths or {}) do paths[#paths + 1] = c end
-  for _, c in ipairs(L.paths or {}) do if (c.n or 1) >= 2 and not c.suspect and PathShapeOK(c) then paths[#paths + 1] = c end end
+  for _, c in ipairs(L.paths or {}) do if (c.n or 1) >= 2 and not c.suspect and PathShapeOK(c) and NoRoad(c.from, c.to) ~= "faction" then paths[#paths + 1] = c end end
   for _, c in ipairs(paths) do local q = T.Point(c.from, c.x, c.y); if q then ends[#ends + 1] = { c.from, c.to, q } end end
   local function Replaced(from, to, p)
     for _, e in ipairs(ends) do
@@ -767,7 +771,8 @@ function T.Build()
   for _, c in ipairs(L.crossings or {}) do
     -- an old record taken out at sea (map = a whole continent) isn't a road; an imported one where Forever has
     -- no road isn't either (one you rode yourself has no src, and stays)
-    local p = not (IsContinent(c.from) or IsContinent(c.to)) and not (c.src and NoRoad(c.from, c.to)) and T.Point(c.from, c.x, c.y)
+    local no = NoRoad(c.from, c.to)
+    local p = not (IsContinent(c.from) or IsContinent(c.to)) and not (no and (c.src or no == "faction")) and T.Point(c.from, c.x, c.y)
     if p and not Replaced(c.from, c.to, p) then
       local exit = Add({ zone = c.from, p = p, kind = "exit", peer = c.to })
       local entry = Add({ zone = c.to, p = p, kind = "entry", peer = c.from })
@@ -1065,7 +1070,19 @@ T.WalkKey = WalkKey
 local here
 local HERE_NEAR = 30   -- yards: still standing where those were worked out from
 function T.SetHere(p, rows) here = p and { p = p, rows = rows } or nil end
+-- The gate between Searing Gorge and Loch Modan (1.20.6) is locked to the Horde, but Shortest Path Forever walks
+-- through it. A walk that could use it (from the gate's south side to its north, or to the north end of the Badlands,
+-- where the gate is the shorter way round) counts as no way on foot: the route goes by the Badlands pass, whose
+-- crossings are steps of their own, so Shortest Path Forever leads you there too.
+local GATE_SOUTH = { [1427] = true, [1428] = true, [1429] = true, [1433] = true, [1453] = true }
+local GATE_NORTH = { [1432] = true, [1426] = true, [1437] = true, [1455] = true }
+local function ThroughGate(a, b)
+  if UnitFactionGroup("player") ~= "Horde" then return false end
+  local function north(p) return GATE_NORTH[p.map] or (p.map == 1418 and p.y and p.y < 35) end
+  return (GATE_SOUTH[a.map] and north(b)) or (GATE_SOUTH[b.map] and north(a)) or false
+end
 function T.WalkYards(a, b)
+  if a.inst == b.inst and ThroughGate(a, b) then return false end
   if here then
     local hp = here.p
     if a.inst == hp.inst and Dist(a, hp) <= HERE_NEAR and here.rows[WalkKey(b)] ~= nil then return here.rows[WalkKey(b)] end

@@ -16,6 +16,7 @@ WritPath_Data = {
   -- data that says otherwise is ignored, unless you ride across yourself
   noRoad = {
     { 1433, 1435 },   -- Redridge Mountains / Swamp of Sorrows: only the mountain path below (2026-11-16)
+    { 1427, 1432, "H" },   -- Searing Gorge / Loch Modan: a locked gate, its key is an Alliance quest (2026-11-28)
   },
   -- paths that wind through mountains: waypoints on the "from" zone's map, in order, then the crossing
   paths = {
@@ -39,6 +40,9 @@ WritPath_Data = {
     -- Forever's ground path crosses the border (2026-11-25)
     { from = 1440, to = 1448, x = 55.6, y = 33.0 },   -- Ashenvale -> Felwood
     { from = 1448, to = 1440, x = 55.5, y = 94.6 },   -- Felwood -> Ashenvale
+    -- the Horde's way from Searing Gorge to Loch Modan is round by the Badlands (ridden by 2+ players, 2026-11-28)
+    { from = 1418, to = 1432, x = 49.1, y = 6.9 },    -- Badlands -> Loch Modan
+    { from = 1432, to = 1418, x = 47.2, y = 82.0 },   -- Loch Modan -> Badlands
   },
   -- flight times in seconds between flight points (taxi node ids), either direction
   flights = {
