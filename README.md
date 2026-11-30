@@ -242,7 +242,7 @@ window's header Plan (map), Report (bag), Discord (its logo) and Clear (red X). 
 | `/writs travel` | Which flight paths, roads and ships WritPath knows (when a route walks everywhere) |
 | `/writs leg` | Why the way to the next customer looks the way it does (to report a bad route) |
 | `/writs discord` | The WritPath Discord's invite link, selected so Ctrl+C copies it |
-| `/writs export` | Your learned roads, customer spots and route timings as text, selected for Ctrl+C, to paste in the Discord's #share-your-data |
+| `/writs export` | Your learned roads, customer spots, route timings and what happened on your last routes as text, selected for Ctrl+C, to paste in the Discord's #share-your-data |
 | `/writs share` | Turn off (or back on) sharing what you learn with WritPath's author (see below) |
 | `/writs help` | This list, in game |
 
@@ -274,7 +274,11 @@ it and ships the good parts to everyone in later versions.
 records (yours, and what others passed on to you, still under random ids) selected for Ctrl+C. Paste them in the
 WritPath Discord's #share-your-data channel; a long paste becomes a file, which is fine.
 It also holds your finished routes, timed stop by stop against the planner's estimate, so slow legs can be found and
-fixed. Those are only in the export, never passed on in game.
+fixed. For your last 5 routes, and the one you're on, it also has what happened along the way: your WritPath and Shortest
+Path Forever versions and settings, faction, class and level, the flight paths you know, each time the route changed and
+why, each guide step, sharp turns of the arrow, where you rode (a point about every 10 seconds) and time spent in combat,
+dead, flying or waiting for ships. That shows why a route went wrong. The channel is public, so others can see it; there
+are no character names, gold, items or chat in it. All of this is only in the export, never passed on in game.
 
 `/writs share` turns all of this off (and back on).
 

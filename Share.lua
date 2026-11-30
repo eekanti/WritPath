@@ -344,6 +344,9 @@ end))
 -- U,start,mode,writs,done,est,travel,buying,pace version,from map,x,y
 -- S,start,i,k,quest,map,x,y,est,real,teleport
 local MODES = { cheap = true, optimized = true, fast = true, mine = true, quick = true }   -- every mode a run can have (Planner.lua StartRun)
+local function W(v) return v ~= nil and #v <= 24 and v:match("^[%w%. %-]+$") ~= nil end
+local function Flag(v, unknown) return v == "0" or v == "1" or (unknown and v == "-") or false end
+local function Spot(f, i) return (f[i] == "-" and f[i + 1] == "-" and f[i + 2] == "-") or (Map(f[i]) and XY(f[i + 1], f[i + 2])) or false end
 local RUNCHECK = {
   U = function(f) return #f == 12 and N(f[2], 1, 4e9) and MODES[f[3]] and N(f[4], 0, 99) and N(f[5], 0, 99) and N(f[6], 0, 1e6)
                      and N(f[7], 0, 1e6) and (f[8] == "-" or N(f[8], 0, 1e6)) and N(f[9], 0, 99)
@@ -351,6 +354,26 @@ local RUNCHECK = {
   S = function(f) return #f == 11 and N(f[2], 1, 4e9) and N(f[3], 1, 99) and N(f[4], 0, 99) and N(f[5], 1, 999999)
                      and Map(f[6]) and XY(f[7], f[8]) and N(f[9], 0, 1e6) and (f[10] == "-" or N(f[10], 0, 1e6))
                      and (f[11] == "-" or f[11]:match("^%w+$") ~= nil) end,
+  -- the run's trace (1.21.0, Trace.lua says what each one holds), export only too
+  G = function(f) return #f == 14 and N(f[2], 1, 4e9) and W(f[3]) and W(f[4]) and (f[5] == "A" or f[5] == "H") and W(f[6]) and N(f[7], 0, 99)
+                     and N(f[8], 0, 9999) and Flag(f[9], true) and N(f[10], 0, 1000) and Flag(f[11]) and Flag(f[12]) and Flag(f[13])
+                     and (f[14] == "f" or f[14] == "u") end,
+  F = function(f) return #f == 5 and N(f[2], 1, 4e9) and N(f[3], 0, 1e7) and f[4]:match("^[wrn]$") ~= nil and f[5]:match("^[%d ]+$") ~= nil end,
+  R = function(f) return #f == 13 and N(f[2], 1, 4e9) and N(f[3], 0, 1e7) and W(f[4]) and Spot(f, 5) and N(f[8], 0, 999999) and N(f[9], 0, 999999)
+                     and N(f[10], -99999, 99999) and Flag(f[11]) and N(f[12], 0, 999) and N(f[13], 0, 99) end,
+  K = function(f) return #f == 11 and N(f[2], 1, 4e9) and N(f[3], 0, 1e7) and N(f[4], 0, 1e7) and N(f[5], 1, 999) and f[6]:match("^%l+$") ~= nil
+                     and f[7]:match("^%l+$") ~= nil and Spot(f, 8) and N(f[11], 0, 999999) end,
+  A = function(f) return #f == 12 and N(f[2], 1, 4e9) and N(f[3], 0, 1e7) and N(f[4], 1, 999) and N(f[5], 1, 999) and Spot(f, 6)
+                     and N(f[9], 0, 360) and N(f[10], 0, 360) and f[11]:match("^[jwrs]$") ~= nil and f[12]:match("^[jwrs]$") ~= nil end,
+  B = function(f)
+    if not (#f >= 5 and #f <= 24 and N(f[2], 1, 4e9) and N(f[3], 0, 1e7) and Map(f[4])) then return false end
+    for i = 5, #f do
+      local x, y = f[i]:match("^([%d%.]+) ([%d%.]+)$")
+      if not XY(x, y) then return false end
+    end
+    return true
+  end,
+  L = function(f) return #f == 6 and N(f[2], 1, 4e9) and N(f[3], 0, 1e7) and N(f[4], 0, 1e7) and N(f[5], 0, 1e7) and N(f[6], 0, 1e7) end,
 }
 local function ValidRun(rec)
   if type(rec) ~= "string" or #rec > 200 or rec:find("[|;]") then return false end
@@ -362,10 +385,16 @@ end
 WritPath_ShareValidRun = ValidRun   -- for tests and the collector's import
 local function RunRecords()
   local out = {}
-  for _, r in ipairs(WritPathNav and WritPathNav.runs or {}) do
+  local runs = {}
+  for _, r in ipairs(WritPathNav and WritPathNav.runs or {}) do runs[#runs + 1] = r end
+  -- the run still under way, with what it has so far (its G record says it isn't finished) (1.21.0)
+  local cur = WritPathNav and WritPathNav.run
+  if cur and cur.trace then runs[#runs + 1] = cur else cur = nil end
+  for _, r in ipairs(runs) do
     if r.stops and #r.stops > 0 and r.start then
       out[#out + 1] = ("U,%d,%s,%d,%d,%d,%d,%s,%d,%s"):format(r.start, r.quick and "quick" or (r.mode or "cheap"), r.writs or 0,
-        r.done or 0, math.floor((r.est or 0) + 0.5), math.floor((r.travel or 0) + 0.5),
+        r.done or 0, math.floor((r.est or 0) + 0.5),
+        math.floor((r.travel or math.max(0, (r.last or time()) - (r.boughtAt or r.start) - (r.last and r.idleAtLast or r.idle or 0))) + 0.5),
         r.boughtAt and tostring(r.boughtAt - r.start) or "-", r.pv or 0, r.from or "-,-,-")
       for i, st in ipairs(r.stops) do
         if st.map and st.x and st.y then
@@ -373,6 +402,7 @@ local function RunRecords()
             st.est or 0, st.real and tostring(math.floor(st.real + 0.5)) or "-", st.tp or "-")
         end
       end
+      for _, rec in ipairs(WritPath_TraceRecords and WritPath_TraceRecords(r, r == cur) or {}) do out[#out + 1] = rec end
     end
   end
   return out
@@ -426,10 +456,10 @@ local function BuildExport()
   tinsert(UISpecialFrames, "WritPathExport")   -- Escape closes it
   local note = exWin:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   note:SetPoint("TOP", 0, -12); note:SetWidth(430)
-  note:SetText("Press |cFFFFD100Ctrl+C|r to copy, then paste it in the WritPath Discord's |cFFFFD100#share-your-data|r")
+  note:SetText("Press |cFFFFD100Ctrl+C|r to copy, then paste it in the WritPath Discord's |cFFFFD100#share-your-data|r.\nIt has where you rode on your last 5 routes, with no character name. The channel is public.")
   exWin.note = note
   local scroll = CreateFrame("ScrollFrame", nil, exWin, "UIPanelScrollFrameTemplate")
-  scroll:SetPoint("TOPLEFT", 14, -36); scroll:SetPoint("BOTTOMRIGHT", -32, 14)
+  scroll:SetPoint("TOPLEFT", 14, -62); scroll:SetPoint("BOTTOMRIGHT", -32, 14)
   exBox = CreateFrame("EditBox", nil, scroll)
   exBox:SetMultiLine(true); exBox:SetMaxLetters(0); exBox:SetAutoFocus(false)
   exBox:SetFontObject(ChatFontSmall or GameFontHighlightSmall); exBox:SetWidth(410)
@@ -459,6 +489,6 @@ function WritPath_ShareExport()
   exWin:Show(); exWin:Raise()
   exBox:SetFocus(); exBox:HighlightText()
   P(("%d records%s are selected: press |cFFFFD100Ctrl+C|r, then paste them in the WritPath Discord's |cFFFFD100#share-your-data|r (Discord makes a long paste a file, which is fine). No names, gold or items are in it."):format(n,
-    runs > 0 and (" and %d run%s (each stop's planned and real time)"):format(runs, runs == 1 and "" or "s") or ""))
+    runs > 0 and (" and %d run%s (each stop's planned and real time, and where you rode)"):format(runs, runs == 1 and "" or "s") or ""))
 end
 WritPath_ShareExportInternals = { Win = function() return exWin end, Box = function() return exBox end }   -- for tests

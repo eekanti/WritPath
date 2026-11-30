@@ -1529,6 +1529,7 @@ local function CloseRun(reason)
   run.total = (run.last or run.start) - run.start
   WritPathNav.runs = WritPathNav.runs or {}
   table.insert(WritPathNav.runs, run)
+  if WritPath_TraceEnd then WritPath_TraceEnd(run, reason) end
   while #WritPathNav.runs > 20 do table.remove(WritPathNav.runs, 1) end
   Print(("Run done%s: %d writs, %d rep in %s of travel%s; the planner said %s."):format(reason and (" (" .. reason .. ")") or "",
     run.done, run.rep or 0, FmtMin(run.travel), run.boughtAt and (" (+" .. FmtMin(run.boughtAt - run.start) .. " buying)") or "", FmtMin(run.est)))
@@ -1551,6 +1552,7 @@ local function StartRun(plan)
                      est = math.max(0, math.floor(Secs(prev, p.pos) + 20 - (tp and tp.save or 0) + 0.5)) }
     prev = p.pos
   end
+  if WritPath_TraceStart then WritPath_TraceStart(run) end
 end
 -- buying ends when you close the auction house
 function WritPath_RunBought()
@@ -2226,6 +2228,7 @@ goBtn:SetScript("OnClick", function()
     run.est = (current.secs or 0) + (run.boughtAt and math.max(0, time() - run.boughtAt - (run.idle or 0)) or 0)
     run.writs, run.ids = #current.route + done, {}
     for _, p in ipairs(current.route) do run.ids[p.w.q] = REP[p.w.tier] or 0 end
+    if WritPath_TraceReplan then WritPath_TraceReplan("planned again", 0, current.route[1] and current.route[1].w.q, 0, true, #current.route) end
   else
     StartRun(current)
   end
@@ -2499,24 +2502,40 @@ local function Reroute(q, why, quiet)
   local past = (WritPathNav.step or 1) > 1
   local plan = PlanOwned(left, q, nil, past)
   if #plan.route == 0 then return end
-  -- a quiet re-plan (on entering a zone) keeps the route you're on unless the new one is clearly quicker (1.19.2: a mage
-  -- told to teleport to Ironforge was sent somewhere else on landing, over and over, for a few seconds saved): the
-  -- same writs in the route's own order, timed from here with the same teleports, against the new plan
-  if quiet then
-    local byId, old, seen = {}, {}, {}
-    for _, p in ipairs(plan.route) do byId[p.id] = p end
-    for _, st in ipairs(WritPathNav.route) do
-      if st.writ and byId[st.writ] and not seen[st.writ] then seen[st.writ] = true; old[#old + 1] = byId[st.writ] end
-    end
-    if #old == #plan.route then
-      local _, saved = PlanTeleports(plan.start, old)
-      if (plan.secs or 0) > PathSecs(plan.start, old) - saved - 90 then return end
+  -- a re-plan keeps the order you're on unless the new one is clearly quicker (1.19.2: a mage told to teleport to
+  -- Ironforge was sent somewhere else on landing, over and over, for a few seconds saved; 1.21.0: after a hand-in or a
+  -- new flight path too): the same writs in the route's own order, timed from here with the same teleports, against
+  -- the new plan. Kept after a hand-in or a new flight path, the order's legs are worked out again from here, so a
+  -- flight you just learned is used straight away.
+  local byId, old, seen, kept = {}, {}, {}, false
+  for _, p in ipairs(plan.route) do byId[p.id] = p end
+  for _, st in ipairs(WritPathNav.route) do
+    if st.writ and byId[st.writ] and not seen[st.writ] then seen[st.writ] = true; old[#old + 1] = byId[st.writ] end
+  end
+  local same = #old == #plan.route
+  for i, p in ipairs(plan.route) do if old[i] ~= p then same = false end end
+  local gain = 0
+  if #old == #plan.route then
+    local used, saved = PlanTeleports(plan.start, old)
+    local secs = math.max(0, PathSecs(plan.start, old) - saved)
+    gain = secs - (plan.secs or 0)
+    if gain < 90 then
+      local nq, oq = plan.route[1].w.q, old[1].w.q
+      if quiet then
+        if not same and WritPath_TraceReplan then WritPath_TraceReplan(why, oq, nq, gain, false, #old) end
+        return
+      end
+      if WritPath_TraceReplan then WritPath_TraceReplan(why or "hand-in", oq, nq, gain, false, #old) end
+      kept, plan.route, plan.tele, plan.secs = true, old, used, secs
     end
   end
   local steps = Steps(plan)
   if keep then table.insert(steps, 2, keep) end
   -- a quiet re-plan (on entering a zone) leaves the route alone when the way ahead comes out the same
   if quiet and Sig(steps, 2) == Sig(WritPathNav.route, WritPathNav.step or 1) then return end
+  if not kept and WritPath_TraceReplan then
+    WritPath_TraceReplan(why or "hand-in", old[1] and old[1].w.q, plan.route[1].w.q, gain, true, #plan.route)
+  end
   WritPath_SetRoute(steps, WritPathNav.title, WritPathNav.doneText)
   -- you'd already left the auction house: the new route doesn't send you back to its "buy" step (an item still
   -- missing shows at that writ's customer step instead)
@@ -2527,7 +2546,7 @@ local function Reroute(q, why, quiet)
   local nxt = plan.route[1]
   local waiting = {}
   for _, l in ipairs(plan.later or {}) do if l.why:find("^needs its item") then waiting[#waiting + 1] = l.w.name end end
-  Print(("Rerouted from here%s: next %s (%s), %d writs left, ~%d min.%s"):format(why and (" (" .. why .. ")") or "",
+  Print(("%s%s: next %s (%s), %d writs left, ~%d min.%s"):format(kept and "Same order" or "Rerouted from here", why and (" (" .. why .. ")") or "",
     nxt.w.name, nxt.c.npc or MapName(nxt.c.map), #plan.route, math.floor((plan.secs or 0) / 60 + 0.5),
     #waiting > 0 and (" Left out until you have the item: " .. table.concat(waiting, ", ") .. ".") or ""))
 end
@@ -2575,6 +2594,7 @@ function WritPath_ReplanFromBags()
     return
   end
   table.sort(dropped); table.sort(added); table.sort(short)
+  if WritPath_TraceReplan then WritPath_TraceReplan("bags", 0, plan.route[1] and plan.route[1].w.q, 0, true, #plan.route) end
   WritPath_SetRoute(Steps(plan), ("Writs: %d rep"):format(plan.rep), ("Planned writs handed in: |cFF00FF25%d rep|r"):format(plan.rep))
   if WritPathMoney and WritPathMoney.session then WritPathMoney.session.rep = plan.rep end
   -- the run times the writs that are actually on the route now
@@ -2642,6 +2662,7 @@ function WritPath_DropFromPlan(ids, why)
       WritPathNav.planIds = ids
     end
   end
+  if WritPath_TraceReplan then WritPath_TraceReplan("dropped", 0, plan.route[1] and plan.route[1].w.q, 0, true, #plan.route) end
   WritPath_SetRoute(Steps(plan), ("Writs: %d rep"):format(plan.rep), ("Planned writs handed in: |cFF00FF25%d rep|r"):format(plan.rep))
   local s = WritPathMoney and WritPathMoney.session
   if s then s.rep = plan.rep; s.cost = math.max(0, (s.cost or 0) - saved + addedCost) end

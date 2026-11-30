@@ -207,7 +207,9 @@ local function ContinentOfFP(f) return f and f.map and ContinentOf(f.map) end
 -- them. Filled in automatically by what the game shows: every flight map you open, "New flight path
 -- discovered!", and each flight you take (you can only fly between flight paths you have). Never removed.
 -- Older WritPath versions kept them account-wide; those move to the first character that logs in, once.
--- If RestedXP is installed its list is copied in once as a head start; it's never needed.
+-- If RestedXP is installed its list is read at each login as a head start (1.21.0: it was read only once, so what
+-- RestedXP saw later was missed); it's never needed.
+local rxpRead = false
 local function Char()
   WritPathChar = WritPathChar or {}
   WritPathChar.fp = WritPathChar.fp or {}
@@ -221,9 +223,9 @@ local function Char()
       end
     end
   end
-  if not WritPathChar.rxpSeeded and RXPCData and RXPCData.flightPaths then
-    WritPathChar.rxpSeeded = true
-    for id, name in pairs(RXPCData.flightPaths) do C[id] = C[id] or { name = name, src = "restedxp" } end
+  if not rxpRead and RXPCData and RXPCData.flightPaths then
+    rxpRead, WritPathChar.rxpSeeded = true, true
+    for id, name in pairs(RXPCData.flightPaths) do if type(id) == "number" then C[id] = C[id] or { name = name, src = "restedxp" } end end
   end
   return C
 end
@@ -1372,6 +1374,7 @@ function T.UnlearnedNear(p, maxYards)
   return best, bd
 end
 
+T.MountSpeed = MountSpeed
 function T.KnownFlightPaths()
   local known, own = Known()
   local n = 0; for _ in pairs(known) do n = n + 1 end

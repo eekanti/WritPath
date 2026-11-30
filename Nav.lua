@@ -540,6 +540,7 @@ end
 -- a step's box: ticked, the step is skipped (or done); unticked, it's back
 function WritPath_ToggleStep(i)
   WritPathNav.manual[i] = not WritPathNav.manual[i] or nil
+  if WritPath_TraceMark then WritPath_TraceMark(i, WritPathNav.manual[i] and "ticked" or nil) end
   -- a skipped writ or flight path stays skipped when the rest of the trip is planned again (a new zone, a
   -- hand-in): re-plans renumber the steps, so the skip is kept by writ and by flight point, not by step
   local s = ROUTE[i]
@@ -736,7 +737,10 @@ function Refresh(announce)
       local all = true
       for _, id in ipairs(q) do if not QuestDone(id) then all = false end end
       if all then
-        for j = cur, i do WritPathNav.manual[j] = true end
+        for j = cur, i do
+          if WritPath_TraceMark and not StepDone(j) then WritPath_TraceMark(j, "passed") end
+          WritPathNav.manual[j] = true
+        end
         while ROUTE[cur] and StepDone(cur) do cur = cur + 1 end
         break
       end
@@ -748,7 +752,10 @@ function Refresh(announce)
     local s = ROUTE[i]
     if not TravelStep(s) then break end
     if Near(s) or InZone(ArriveZones(s)) then
-      for j = cur, i - 1 do WritPathNav.manual[j] = true end
+      for j = cur, i - 1 do
+        if WritPath_TraceMark then WritPath_TraceMark(j, "passed") end
+        WritPathNav.manual[j] = true
+      end
       cur = i
       while ROUTE[cur] and StepDone(cur) do cur = cur + 1 end
       break
@@ -764,6 +771,7 @@ function Refresh(announce)
     lastStep, scroll = cur, 0   -- the route moved on: back to the current step
     WritPathNav.stepSince = GetTime()   -- when this step became the current one (the road recorder's clock)
     SetWaypoint(ROUTE[cur])
+    if WritPath_TraceStep then WritPath_TraceStep(cur) end
     if PlaySound and SOUNDKIT and announce then PlaySound(SOUNDKIT.IG_QUEST_LOG_OPEN or 875) end
   end
 
@@ -854,6 +862,9 @@ arrow:SetScript("OnUpdate", WritPath_Timed("guide arrow", function(self, e)
   if not g then return end
   self:Scale(); self:Place()
   local dist, angle = Vector(g)
+  -- for the run trace (Trace.lua): where the arrow points (compass bearing) and what leads it
+  self.aim, self.aimDist, self.aimAt = dist and angle or nil, dist, GetTime()
+  self.led = g == journey.target and "j" or (s.way and g == s.way[s.wayI or 1]) and "r" or (walk.pts and g ~= s.at) and "w" or "s"
   -- the distance shown is to the marker (the map pin: a road's next waypoint, or the step's spot), not to the spot
   -- the arrow follows 25 yards ahead on the ground path (1.18.0)
   local marker = (s.way and s.way[s.wayI or 1]) or s.at
@@ -1142,7 +1153,7 @@ SlashCmdList.WRITPATH = function(msg)
     Print("  |cFFFFD100/writs travel|r  which flight paths, roads and ships WritPath knows (for a route that walks everywhere)")
     Print("  |cFFFFD100/writs leg|r  why the way to the next customer looks the way it does (to report a bad route)")
     Print("  |cFFFFD100/writs discord|r  the WritPath Discord's invite link, selected so Ctrl+C copies it (help and news)")
-    Print("  |cFFFFD100/writs export|r  your learned roads and customer spots as text, to paste in the Discord's #share-your-data")
+    Print("  |cFFFFD100/writs export|r  your learned roads, customer spots and last routes as text, to paste in the Discord's #share-your-data")
     Print("  |cFFFFD100/writs share|r  turn off (or back on) sharing the roads and spots you learn (anonymously, player to player)"
       .. (WritPathNav.noShare and " |cFFAAAAAA(off now)|r" or ""))
     Print("  |cFFFFD100/writs hearth|r  turn off (or back on) using your Hearthstone in plans, for this character"
