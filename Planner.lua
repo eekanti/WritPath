@@ -13,9 +13,10 @@ local POUCH_GUESS = { Journeyman = 1200, Expert = 6700, Artisan = 7456 }   -- co
 local G, W_, Y = "|cFF00FF25", "|cFFFCDC00", "|cFF00BCD4"
 local function Print(msg) DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99WritPath|r " .. msg) end
 
--- how many you have: in your bags, plus what WritPath bought for you that's still in the mail
+-- how many you have: in your bags, plus what's in the mail (seen there, or bought and not collected yet; Mail.lua)
 local function Count(id)
   if not id then return 0 end
+  if WritPath_Owned then return WritPath_Owned(id) end
   return WritPath_BagCount(id) + (WritPath_InMail and WritPath_InMail(id) or 0)
 end
 local function Done(q) return C_QuestLog.IsQuestFlaggedCompleted(q) end
@@ -375,7 +376,7 @@ local QUICK_YARDS = 300
 local quickOnly = false
 local function QuickOK(c)
   if not quickOnly then return true end
-  local pos = c and Pos(c.map, c.x, c.y)
+  local pos = c and Travel.StopPoint(c)
   return pos and c.exact and Travel.NearKnown(pos, QUICK_YARDS) ~= nil
 end
 
@@ -438,16 +439,18 @@ local function Candidates(zoneOnly)
     local c = Customer(id)
     local why
     if Done(w.q) then why = "done today"
+    elseif WritPathChar and WritPathChar.hold and WritPathChar.hold[id] then why = "held back (unticked)"
     elseif not c then why = "customer unknown"
     elseif not c.exact and not zoneOnly then why = "only the zone is known"
     elseif not QuickOK(c) then why = "not next to a flight path you have (Quick)"
+    elseif Travel.LiftWhy(c) then why = Travel.LiftWhy(c)
     else why = Travel.SafeWhy(c) and "too dangerous for your level (Safe routing)" end
     local cost, have, need
     if not why then cost, have = Cost(id); if not cost then why = have end end
     if why then skipped[#skipped + 1] = { id = id, why = why }
     else
       local _, h, n = Cost(id)
-      list[#list + 1] = { id = id, w = w, rep = rep, cost = cost, have = h, need = n, c = c, pos = Pos(c.map, c.x, c.y) }
+      list[#list + 1] = { id = id, w = w, rep = rep, cost = cost, have = h, need = n, c = c, pos = Travel.StopPoint(c) }
     end
   end
   return list, skipped
@@ -587,6 +590,9 @@ local function PlanOwned(only, skipQuest, planned, ready, priced)   -- priced: p
     local w, c = DB[id], Customer(id)
     if not c then
       unknown[#unknown + 1] = { id = id, w = w, why = InLog(w.q) and "map pin not read yet" or "accept it so its map pin shows where it goes" }
+    elseif not planned and WritPathChar and WritPathChar.hold and WritPathChar.hold[id]
+           and not (only and WritPathNav and WritPathNav.planIds and WritPathNav.planIds[id]) then   -- (a route under way keeps its writs)
+      later[#later + 1] = { id = id, w = w, held = true, why = "held back: tick it to plan it" }
     elseif ready and math.max(0, (w.n or 1) - Count(w.req)) > 0 then
       later[#later + 1] = { id = id, w = w, why = "needs its item first (" .. (ItemName(w.req) or "the item") .. "): buy it, or plan with a rep target" }
     elseif priced and WritPathNav and WritPathNav.dropped and WritPathNav.dropped[id] then
@@ -595,16 +601,18 @@ local function PlanOwned(only, skipQuest, planned, ready, priced)   -- priced: p
       later[#later + 1] = { id = id, w = w, why = "its item (" .. (ItemName(w.req) or "the item") .. ") isn't on the auction house" }
     elseif not QuickOK(c) then
       later[#later + 1] = { id = id, w = w, why = "not next to a flight path you have (Quick)" }
+    elseif Travel.LiftWhy(c) then
+      later[#later + 1] = { id = id, w = w, why = Travel.LiftWhy(c) }
     elseif Travel.SafeWhy(c) then
       later[#later + 1] = { id = id, w = w, why = Travel.SafeWhy(c) .. ": turn Safe off to go there" }
     else
       local cost, _, need = Cost(id)
-      local stop = { id = id, w = w, rep = REP[w.tier] or 0, c = c, pos = Pos(c.map, c.x, c.y),
+      local stop = { id = id, w = w, rep = REP[w.tier] or 0, c = c, pos = Travel.StopPoint(c),
                      cost = cost or 0, have = Count(id) > 0 or InLog(w.q), need = need or math.max(0, (w.n or 1) - Count(w.req)) }
       stops[#stops + 1] = stop
     end
   end
-  local start = PlayerPos()
+  local start = Travel.StartPoint()
   local route = BestOrder(start, stops)
   local rep, cost, pouches = 0, 0, 0
   for _, p in ipairs(route) do rep, cost, pouches = rep + p.rep, cost + p.cost, pouches + PouchAverage(p.w.tier) end
@@ -1108,6 +1116,7 @@ end
 local FP_DETOUR, GREY_ = 1e9, "|cFFAAAAAA"   -- any flight path you lack in a zone the route takes you to
 local function Steps(plan)
   local steps, buy, quests, items, suggested, writs = {}, {}, {}, {}, {}, {}
+  local ml = WritPath_Mail and WritPath_Mail.Layout(plan, Secs)   -- mailbox stops, where the route needs them
   for _, p in ipairs(plan.route) do
     if not p.have then buy[#buy + 1] = "{buy} " .. Y .. "Craftsman's Writ: " .. p.w.name .. "|r" end
     if p.need > 0 then
@@ -1121,14 +1130,30 @@ local function Steps(plan)
   for _, l in ipairs(buy) do first[#first + 1] = l end
   first[#first + 1] = GREY_ .. "Each writ is opened for you when its customer is next|r"
   if #buy == 0 then first = { "{buy} You have every writ and item" } end
-  steps[1] = { lines = first, done = { ready = { quests = quests, items = items, writs = writs } } }
+  if ml then first[#first + 1] = GREY_ .. "Leave it all in the mailbox: the guide says what to take, and when.|r" end
+  steps[1] = { lines = first, done = { ready = { quests = quests, items = items, writs = writs, own = ml and true or nil } } }
 
   local prev, last = plan.start, nil
+  local top = plan.start and plan.start.top and plan.start.lift or nil   -- the NPC's teleport you're at the top of
+  local function Down()
+    steps[#steps + 1] = { lines = { ("{goto} Talk to %s%s|r, who teleports you back down"):format(G, top.down),
+                                    GREY_ .. "By " .. top.what .. "|r" }, done = { lift = { top.map, top.x, top.y, 150 } } }
+    top = nil
+  end
   for ri, p in ipairs(plan.route) do
     local tl = plan.tele and plan.tele[ri]
     -- the next writ for the customer you're already at (the game's limit is per writ, not per customer):
     -- no travel, just hand it in too
-    local same = last and not tl and last.c.key == p.c.key and last.c.map == p.c.map
+    local box = ml and ml[ri]
+    if box then   -- a mailbox stop before this customer
+      if top then Down() end
+      local w = prev and TravelSteps(steps, prev, box.m, suggested)
+      local lines = WritPath_Mail.Lines(box)
+      if w then table.insert(lines, 2, w) end
+      steps[#steps + 1] = { at = { box.m.map, box.m.x, box.m.y, "Mailbox" }, lines = lines, done = { mail = box.list } }
+      prev = box.m
+    end
+    local same = not box and last and not tl and last.c.key == p.c.key and last.c.map == p.c.map
                  and math.abs(last.c.x - p.c.x) < 0.5 and math.abs(last.c.y - p.c.y) < 0.5
     if same then
       steps[#steps + 1] = { at = { p.c.map, p.c.x, p.c.y, p.c.npc or p.w.name },
@@ -1136,6 +1161,8 @@ local function Steps(plan)
                             done = { quests = { p.w.q } }, writ = p.id }
     else
       local warn
+      local lift = p.pos and p.pos.lift
+      if tl then top = nil elseif top and top ~= lift then Down() end
       -- a customer with a way in (a ramp, a gap in a wall): the route goes to that spot first, then on foot to them
       local base = WritPath_Customers and WritPath_Customers[p.w.c]
       local via = base and base.via and p.pos and Travel.Point(p.pos.map, base.via[1], base.via[2])
@@ -1146,11 +1173,17 @@ local function Steps(plan)
                                 GREY_, math.floor(tl.save / 60 + 0.5), tp.rune and ", uses a Rune of Teleportation" or "") },
                               done = { arrive = { tp.dest.map } }, teleport = tp.key }
         warn = TravelSteps(steps, tp.dest, dest, suggested)
-      elseif prev and p.pos then warn = TravelSteps(steps, prev, dest, suggested) end
+      elseif prev and p.pos and not (lift and top == lift) then warn = TravelSteps(steps, prev, dest, suggested) end
       if via then
         steps[#steps + 1] = { at = { via.map, via.x, via.y, "The way in" }, done = { via = true },
                               lines = { ("{goto} Ride to %s%.1f, %.1f|r first: the way in to %s"):format(G, via.x, via.y, p.c.npc or "the customer"),
                                         base.via[3] and (GREY_ .. base.via[3] .. "|r") or nil } }
+      end
+      if lift and top ~= lift then
+        steps[#steps + 1] = { at = { lift.map, lift.x, lift.y, lift.npc }, done = { lift = { lift.map, lift.topX, lift.topY, 120 } },
+                              lines = { ("{goto} Talk to %s%s|r, who teleports you up to %s"):format(G, lift.npc, lift.what),
+                                        GREY_ .. "Don't climb: nobody can walk up there.|r" } }
+        top = lift
       end
       local zone, lines = MapName(p.c.map), {}
       lines[#lines + 1] = "{goto} Go to " .. G .. (p.c.npc or "the writ customer") .. "|r in " .. zone
@@ -1384,11 +1417,31 @@ end
 local function Fill(r, e)
   local lw = LIST_W
   for _, c in ipairs(r.chips) do c:Hide() end
+  if e.tick then   -- which writs to do: unticked ones are held back (WritPathChar.hold)
+    if not r.tick then
+      r.tick = CreateFrame("CheckButton", nil, r, "UICheckButtonTemplate"); r.tick:SetSize(18, 18)
+      r.tick:SetScript("OnClick", function(self)
+        WritPathChar = WritPathChar or {}
+        WritPathChar.hold = WritPathChar.hold or {}
+        WritPathChar.hold[self.id] = not WritPathChar.hold[self.id] or nil
+        if WritPath_PlannerLearned then WritPath_PlannerLearned() end
+      end)
+      r.tick:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetText("Plan this writ")
+        GameTooltip:AddLine("Unticked, it's held back: it stays out of plans until you tick it again. A route already started keeps it.", 1, 1, 1, true); GameTooltip:Show()
+      end)
+      r.tick:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end
+    r.tick.id = e.tick
+    r.tick:ClearAllPoints(); r.tick:SetPoint("TOPLEFT", -2, e.writ and -24 or -4)
+    r.tick:SetChecked(not (WritPathChar and WritPathChar.hold and WritPathChar.hold[e.tick])); r.tick:Show()
+  elseif r.tick then r.tick:Hide() end
+  r.left:ClearAllPoints(); r.left:SetPoint("TOPLEFT", (e.tick and not e.writ) and NUM_W or 0, -6)
   local writ = e.writ and true or false
   for _, x in ipairs({ r.num, r.badge, r.title, r.sub, r.price }) do if writ then x:Show() else x:Hide() end end
   if writ then r.left:Hide(); r.right:Hide() else r.left:Show(); r.right:Show() end
   if not writ then
-    r.left:SetWidth(lw - COST_W - 6); r.left:SetText(e[1]); r.right:SetText(e[2])
+    r.left:SetWidth(lw - COST_W - 6 - (e.tick and NUM_W or 0)); r.left:SetText(e[1]); r.right:SetText(e[2])
     return math.max(r.left:GetStringHeight(), r.right:GetStringHeight()) + 14
   end
   r.num:SetText(e.numText or (e.num .. "."))
@@ -1418,6 +1471,7 @@ function Row(i)
   local r = rowPool[i]
   if r then return r end
   r = CreateFrame("Frame", nil, content); r:SetWidth(LIST_W)
+  r.tick = false
   r.left = Text(r, nil, LIST_W - COST_W - 6); r.left:SetPoint("TOPLEFT", 0, -6); r.left:SetSpacing(2)
   r.right = Text(r, nil, COST_W, "RIGHT"); r.right:SetPoint("TOPRIGHT", 0, -6)
   r.num = Text(r, "GameFontDisableSmall", NUM_W); r.num:SetPoint("TOPLEFT", 0, -9); r.num:SetWordWrap(false)
@@ -1726,6 +1780,7 @@ local lastRoom
 local function WarnRoom(plan)
   if not plan or not ((plan.route and #plan.route > 0) or (plan.picks and #plan.picks > 0)) then return end
   local bags, quests, most = Room(plan)
+  if not plan.favor and WritPath_Mail and WritPath_Mail.Layout(plan, Secs) then bags = 0 end   -- mailbox stops see to it
   local freeBags, freeQuests = FreeBagSlots(), FreeQuestSlots()
   local short = {}
   if freeBags and bags > freeBags then short[#short + 1] = ("%d bag spaces (you have %d free)"):format(bags, freeBags) end
@@ -1817,7 +1872,13 @@ local function Show(plan, top)
   local entries, prev = {}, plan.start
   local favorSummary, favorNote
   if plan.favor then entries, favorSummary, favorNote = WritPath_FavorView(plan) end
+  local ml = not plan.favor and WritPath_Mail and WritPath_Mail.Layout(plan, Secs) or nil
   for i, p in ipairs(plan.favor and {} or plan.route) do
+    if ml and ml[i] then
+      entries[#entries + 1] = { W_ .. "Mailbox:|r " .. (ml[i].m.name or MapName(ml[i].m.map)) .. "\n" .. GREY
+        .. ("take %d writ%s with %s items (%d in all)"):format(#ml[i].list, #ml[i].list == 1 and "" or "s", #ml[i].list == 1 and "its" or "their", ml[i].items)
+        .. " · +" .. Minutes(ml[i].secs) .. " min|r", "" }
+    end
     local tl = plan.tele and plan.tele[i]
     local leg = (prev and p.pos) and Minutes(Secs(prev, p.pos) - (tl and tl.save or 0)) or nil
     prev = p.pos or prev
@@ -1828,11 +1889,21 @@ local function Show(plan, top)
     if zlo then chips[#chips + 1] = { ("lvl %d-%d zone"):format(zlo, zhi), "danger" } end
     if not p.c.exact then chips[#chips + 1] = { "spot not exact", "bad" } end
     local BLUE = "|cFF38BDF8"
-    entries[#entries + 1] = { writ = true, num = i, tier = p.w.tier and p.w.tier:sub(1, 1), name = p.w.name, chips = chips,
+    entries[#entries + 1] = { writ = true, tick = p.id, num = i, tier = p.w.tier and p.w.tier:sub(1, 1), name = p.w.name, chips = chips,
       sub = GREY .. (p.c.npc or "writ customer") .. " · " .. MapName(p.c.map) .. (leg and (" · ~" .. leg .. " min") or "") .. "|r",
       price = plan.mine and (p.need > 0 and (BLUE .. Coins(p.cost) .. "|r") or "") or (p.have and (GREY .. "yours|r") or (BLUE .. Coins(p.cost) .. "|r")) }
   end
-  for _, l in ipairs(plan.later or {}) do entries[#entries + 1] = { W_ .. "Left out:|r " .. l.w.name .. "\n" .. GREY .. l.why .. "|r", "" } end
+  local listed = {}
+  for _, l in ipairs(plan.later or {}) do
+    listed[l.id] = true
+    entries[#entries + 1] = { W_ .. (l.held and "Held back:|r " or "Left out:|r ") .. l.w.name .. "\n" .. GREY .. l.why .. "|r", "", tick = l.held and l.id or nil }
+  end
+  if not plan.favor and not plan.intro then   -- held back, not yours yet: listed so it can be ticked again
+    for id in pairs(WritPathChar and WritPathChar.hold or {}) do
+      local w = not listed[id] and DB[id]
+      if w and not Done(w.q) then entries[#entries + 1] = { W_ .. "Held back:|r " .. w.name .. "\n" .. GREY .. "tick it to plan it|r", "", tick = id } end
+    end
+  end
   for _, l in ipairs(plan.unknown or {}) do entries[#entries + 1] = { W_ .. "Not placed yet:|r " .. l.w.name .. "\n" .. GREY .. l.why .. "|r", "" } end
   local head = rowPool.head
   if plan.favor and #(plan.picks or {}) > 0 then
@@ -1875,10 +1946,10 @@ local function Show(plan, top)
       or ("Nothing to plan: no writ with a known customer and an AH price is free today." .. WhyNone())) .. "|r")
   elseif plan.mine then
     summary:SetText(("%s%d writs today, %d rep|r · ~%d min · pouches ~%s%s"):format(G, #plan.route, plan.rep,
-      Minutes(plan.secs), Coins(plan.pouches), plan.cost > 0 and (" · missing items " .. Coins(plan.cost)) or ""))
+      Minutes(plan.secs + (ml and ml.secs or 0)), Coins(plan.pouches), plan.cost > 0 and (" · missing items " .. Coins(plan.cost)) or ""))
   else
     summary:SetText(("%s%d rep|r: %d yours + %d to buy · cost %s · ~%d min · net %s%s|r"):format(G, plan.rep,
-      plan.ownedUsed or 0, plan.bought or 0, Coins(plan.cost), Minutes(plan.secs), net >= 0 and G or "|cFFFF5722", Coins(net))
+      plan.ownedUsed or 0, plan.bought or 0, Coins(plan.cost), Minutes(plan.secs + (ml and ml.secs or 0)), net >= 0 and G or "|cFFFF5722", Coins(net))
       .. (plan.rep < plan.target and ("\n" .. W_ .. ShortText(plan) .. "|r") or ""))
   end
   y = y - summary:GetStringHeight() - 6
@@ -2712,7 +2783,7 @@ local function WalkNext(W)
   local spots, seen = {}, {}
   for id in pairs(DB) do
     local c = Customer(id)
-    local p = c and c.exact and Pos(c.map, c.x, c.y)
+    local p = c and c.exact and Travel.StopPoint(c)
     if p and p.wx then
       local k = Travel.WalkKey(p)
       if not seen[k] then seen[k] = true; spots[#spots + 1] = { p = p, k = k } end
@@ -2791,7 +2862,7 @@ WalkHere = function(done)
   local list, seen = {}, {}
   for id in pairs(DB) do
     local c = Customer(id)
-    local q = c and c.exact and Pos(c.map, c.x, c.y)
+    local q = c and c.exact and Travel.StopPoint(c)
     if q and q.wx and q.inst == p.inst then
       local k = Travel.WalkKey(q)
       local d = math.sqrt((q.wx - p.wx) ^ 2 + (q.wy - p.wy) ^ 2)

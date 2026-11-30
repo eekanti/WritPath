@@ -1097,6 +1097,38 @@ function T.WalkYards(a, b)
   if v == nil then v = rows[kb] and rows[kb][ka] end   -- either way round: a walk is the same both ways
   return v
 end
+-- Places reached by an NPC's teleport (WritPath_Data.lifts): the planner goes to the NPC at the bottom, so a customer up
+-- there stands, for travel, at the NPC's spot (p.lift)
+local LIFT_UP, LIFT_DOWN, LIFT_SAME, LIFT_TOP = 60, 30, 25, 90   -- seconds up, down, between two customers there; yards
+function T.Lift(c)
+  local base = c and c.key and WritPath_Customers and WritPath_Customers[c.key]
+  return base and base.lift and WritPath_Data and WritPath_Data.lifts and WritPath_Data.lifts[base.lift] or nil
+end
+function T.StopPoint(c)
+  local l = T.Lift(c)
+  if not l then return T.Point(c.map, c.x, c.y) end
+  local p = T.Point(l.map, l.x, l.y)
+  if p then p.lift = l end
+  return p
+end
+-- where a plan starts: where you stand, or the bottom of the teleport you're at the top of (p.top)
+function T.StartPoint()
+  local p = T.PlayerPoint()
+  if not (p and p.wx) then return p end
+  for _, l in pairs(WritPath_Data and WritPath_Data.lifts or {}) do
+    local top = T.Point(l.map, l.topX, l.topY)
+    if top and top.inst == p.inst and Dist(top, p) <= LIFT_TOP then
+      local q = T.Point(l.map, l.x, l.y)
+      if q then q.lift, q.top = l, true; return q end
+    end
+  end
+  return p
+end
+-- why you can't be taken up to a customer yet, or nil
+function T.LiftWhy(c)
+  local l = T.Lift(c)
+  if l and l.level and PlayerLevel() < l.level then return ("%s takes you up from level %d (you're %d)"):format(l.npc, l.level, PlayerLevel()) end
+end
 -- seconds from a to b, and the last node before riding to b (nil when riding straight there)
 local Time
 function T.Time(a, b)
@@ -1108,6 +1140,10 @@ function T.Time(a, b)
     loose = false
   end
   if not best then return 900 end   -- another continent and no ship learned yet: a rough guess
+  if a and b and (a.lift or b.lift) then
+    if a.lift == b.lift then return LIFT_SAME end
+    best = best + (b.lift and LIFT_UP or 0) + (a.lift and LIFT_DOWN or 0)
+  end
   return best, via, r
 end
 function Time(a, b)

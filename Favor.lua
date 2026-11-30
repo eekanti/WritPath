@@ -44,7 +44,7 @@ local function ItemName(id)
   return n
 end
 -- in your bags (not worn), plus what was bought for you and is still in the mail
-local function Count(id) return WritPath_BagCount(id) + (WritPath_InMail and WritPath_InMail(id) or 0) end
+local function Count(id) return WritPath_Owned and WritPath_Owned(id) or WritPath_BagCount(id) + (WritPath_InMail and WritPath_InMail(id) or 0) end
 function WritPath_FavorHave()
   local info = C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo and C_CurrencyInfo.GetCurrencyInfo(FAVOR_CURRENCY)
   return info and info.quantity or nil

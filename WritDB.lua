@@ -8,7 +8,7 @@ WritPath_Customers = {
   ["Alan Sneeks"] = { npc = "Alan Sneeks", map = 1416, x = 30.6, y = 61, src = "questie" },
   ["Alchemist Pestlezugg"] = { npc = "Alchemist Pestlezugg", map = 1446, x = 50.9, y = 27, src = "game" },
   ["Alyce"] = { npc = "Alyce", map = 1417, x = 34, y = 23.3, src = "questie" },
-  ["Archmage Xylem"] = { npc = "Archmage Xylem", map = 1447, x = 29.2, y = 40.2, src = "questie" },
+  ["Archmage Xylem"] = { npc = "Archmage Xylem", map = 1447, x = 29.2, y = 40.2, src = "questie", lift = "xylem" },
   ["Ash'alari"] = { npc = "Ash'alari", map = 1440, x = 60.2, y = 72.7, src = "questie" },
   ["Azore Aldamort"] = { npc = "Azore Aldamort", map = 1443, x = 38.9, y = 27.2, src = "questie" },
   ["Bath'rah the Windwatcher"] = { npc = "Bath'rah the Windwatcher", map = 1416, x = 80.5, y = 66.92, src = "wowforever" },
@@ -69,7 +69,7 @@ WritPath_Customers = {
   ["Nergal"] = { npc = "Nergal", map = 1449, x = 43.3, y = 7.7, src = "questie" },
   ["Petra Grossen"] = { npc = "Petra Grossen", map = 1449, x = 43.7, y = 7.2, src = "questie" },
   ["Plucky Johnson"] = { npc = "Plucky Johnson", map = 1441, x = 79.61, y = 75.63, src = "wowforever" },
-  ["Rayan Dawnrisen"] = { npc = "Rayan Dawnrisen", map = 1447, x = 30.01, y = 40.18, src = "questie" },
+  ["Rayan Dawnrisen"] = { npc = "Rayan Dawnrisen", map = 1447, x = 30.01, y = 40.18, src = "questie", lift = "xylem" },
   ["Razzeric"] = { npc = "Razzeric", map = 1441, x = 80.33, y = 76.09, src = "wowforever" },
   ["Rhapsody Shindigger"] = { npc = "Rhapsody Shindigger", map = 1425, x = 26.9, y = 48.6, src = "game",
     via = { 20.7, 47.9, "Follow the path between the mountains from here." } },   -- the way in, from the player 2026-11-19

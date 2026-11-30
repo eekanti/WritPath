@@ -110,8 +110,8 @@ end
 ---------------------------------------------------------------- steps
 local function Kind(s)
   local d = s and s.done or {}
-  if d.ready then return "buy" elseif d.quests then return "turnin" elseif d.taxiMap then return "learn" elseif d.taxi then return "fly"
-  elseif d.sail then return "ship" elseif d.via then return "via" elseif s and s.teleport then return "teleport" elseif s and s.way then return "road" end
+  if d.ready then return "buy" elseif d.mail then return "mail" elseif d.quests then return "turnin" elseif d.taxiMap then return "learn" elseif d.taxi then return "fly"
+  elseif d.sail then return "ship" elseif d.lift then return "lift" elseif d.via then return "via" elseif s and s.teleport then return "teleport" elseif s and s.way then return "road" end
   return "travel"
 end
 local function Same(a, b)
@@ -208,7 +208,7 @@ local function Lost(run, p, flying, dt)
 end
 
 ---------------------------------------------------------------- legs: what was recommended, and what you did
-local LETTER = { travel = "t", road = "r", fly = "f", learn = "l", ship = "s", via = "v", teleport = "h" }
+local LETTER = { travel = "t", road = "r", fly = "f", learn = "l", ship = "s", via = "v", teleport = "h", lift = "u", mail = "m" }
 -- the next customer: their step, and the kinds of step on the way to it. Not while you're still buying.
 local function NextStop()
   local route = WritPath_CurrentRoute and WritPath_CurrentRoute()
@@ -314,7 +314,7 @@ local function Leg(run, p, flying, dt)
     S.leg = g
     if b.inst == p.inst and (b.wx - p.wx) ^ 2 + (b.wy - p.wy) ^ 2 < LEG_MIN ^ 2 then return end   -- you're there
     g.from, g.to = ("%d,%.1f,%.1f"):format(p.map, p.x, p.y), ("%d,%.1f,%.1f"):format(b.map, b.x, b.y)
-    if not kinds:find("h") then
+    if not kinds:find("[hum]") then   -- a teleport, an NPC's teleport or a mailbox on the way: not one plain leg
       local ok2, parts, est = pcall(WritPath_Travel.Parts, p, b)
       if ok2 and parts then g.parts, g.est = parts, est end
     end

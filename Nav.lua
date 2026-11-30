@@ -30,6 +30,8 @@ local ICONS = {
   rep      = "|TInterface/GossipFrame/WorkOrderGossipIcon:0|t",
   hs       = "|TInterface/MINIMAP/TRACKING/Innkeeper:0|t",
   buy      = "|TInterface/GossipFrame/VendorGossipIcon:0|t",
+  mail     = "|TInterface/Icons/INV_Letter_15:0|t",
+  item     = "|TInterface/Icons/INV_Misc_Bag_08:0|t",
   fp       = "|TInterface/GossipFrame/TaxiGossipIcon:0|t",
 }
 local function Icons(s) return (s:gsub("{(%w+)}", function(k) return ICONS[k] or "" end)) end
@@ -79,7 +81,7 @@ local function Count(id) return WritPath_BagCount(id) end   -- in your bags, not
 
 -- a step on the way somewhere (it has a waypoint, and it isn't a hand-in or the shopping step)
 local NEAR_YARDS = 200
-local function TravelStep(s) return s and s.at and s.done and not s.done.quests and not s.done.ready end
+local function TravelStep(s) return s and s.at and s.done and not s.done.quests and not s.done.ready and not s.done.mail end
 local function Near(s) local dist = Vector(s.at); return dist and dist <= NEAR_YARDS end
 local function InZone(zones)
   local m = PlayerMap(); if not m then return false end
@@ -113,6 +115,8 @@ local function StepDone(i)
     hit = true
     -- 1.18.3: writs are opened as you go (WritPath_OpenNextWrit), so one still in your bags counts. A route saved
     -- by an older version has no writ ids: each is found from its quest, so that route doesn't wait on opening either.
+    -- a route with mailbox stops: everything bought is enough (it may wait in the mail); the stops collect it
+    local Count = d.ready.own and WritPath_Owned or Count
     local writs = d.ready.writs or {}
     for i, q in ipairs(d.ready.quests or {}) do
       local inLog = C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(q)
@@ -123,11 +127,14 @@ local function StepDone(i)
       if not QuestDone(it[3]) and Count(it[1]) < it[2] then hit = false end
     end
   end
+  if d.mail then hit = WritPath_Mail ~= nil and WritPath_Mail.StepDone(d.mail) end
   if d.taxi and WritPath_Open(UnitOnTaxi, "player") then hit = true end
   if d.arrive and InZone(ArriveZones(s)) then hit = true end
   -- a waypoint on the way (a road crossing) is done once you're close to it; a flight master only once you've
   -- taken the flight (or landed), a boat or zeppelin once you land, a writ customer only when you've handed it in
-  if not hit and TravelStep(s) and not d.taxi and not d.taxiMap and not d.sail and not d.pin and Near(s) then hit = true end
+  -- an NPC's teleport is done once you're where it takes you (d.lift = { map, x, y, yards })
+  if d.lift then local away = Vector(d.lift); if away and away <= d.lift[4] then hit = true end end
+  if not hit and TravelStep(s) and not d.lift and not d.taxi and not d.taxiMap and not d.sail and not d.pin and Near(s) then hit = true end
   if hit then WritPathNav.manual[i] = true end
   return hit
 end
@@ -1153,6 +1160,7 @@ SlashCmdList.WRITPATH = function(msg)
     Print("  |cFFFFD100/writs travel|r  which flight paths, roads and ships WritPath knows (for a route that walks everywhere)")
     Print("  |cFFFFD100/writs leg|r  why the way to the next customer looks the way it does (to report a bad route)")
     Print("  |cFFFFD100/writs discord|r  the WritPath Discord's invite link, selected so Ctrl+C copies it (help and news)")
+    Print("  |cFFFFD100/writs mail|r  turn off (or back on) mailbox stops on routes that don't fit in your bags")
     Print("  |cFFFFD100/writs export|r  your learned roads, customer spots and last routes as text, to paste in the Discord's #share-your-data")
     Print("  |cFFFFD100/writs share|r  turn off (or back on) sharing the roads and spots you learn (anonymously, player to player)"
       .. (WritPathNav.noShare and " |cFFAAAAAA(off now)|r" or ""))
@@ -1176,6 +1184,10 @@ SlashCmdList.WRITPATH = function(msg)
     Print(WritPathNav.autoFly and "Auto-fly on: at the flight master the guide sends you to, you take off for its next stop (hold Shift to choose yourself)."
       or "Auto-fly off: you choose your flights.")
   elseif msg == "discord" then WritPath_CopyDiscord()
+  elseif msg == "mail" then
+    WritPathNav.noMailStops = not WritPathNav.noMailStops or nil
+    Print(WritPathNav.noMailStops and "Mailbox stops off: plan to carry everything from the start." or "Mailbox stops on: a route whose writs and items don't fit in your bags stops at mailboxes on the way.")
+    if WritPath_RouteActive() and WritPath_RerouteNow then WritPath_RerouteNow("mailbox stops") end
   elseif msg == "export" then WritPath_ShareExport()
   elseif msg == "share" then
     WritPathNav.noShare = not WritPathNav.noShare or nil

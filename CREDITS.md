@@ -45,6 +45,12 @@ Trips taken in game with WritPath's recorder and shipped as a starting point (20
 both ways (Powderfuse Port <-> Steamwheedle Port), the Thunder Bluff - Undercity and Orgrimmar - Badlands zeppelins, road crossings (Barrens <-> Thousand Needles, Mulgore <->
 Thunder Bluff, Undercity -> Tirisfal) and three flight times. Nothing in this file is copied from another addon.
 
+## Mailboxes and Azshara's teleport (WritPathData.lua)
+
+Where mailboxes stand (2026-11-30) is from the classic-db game object list, as **Shortest Path Forever**'s
+`Data/Services.lua` gives it (GPL-3.0, https://github.com/cjber/shortest-path-forever). Only the spots were used; no code
+or files are included. Who teleports you up to Archmage Xylem's tower in Azshara, and back down, is from Warcraft Wiki.
+
 ## Map roads (WritPathRoads.lua)
 
 Roads and trails for 43 outdoor zones, traced by hand (2026-11-19) from the classic zone maps as Wowhead serves them
