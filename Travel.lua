@@ -1306,6 +1306,26 @@ function T.Legs(a, b)
   return legs
 end
 
+-- what T.Time's answer from a to b is made of, in seconds: { o = straight rides, r = roads, c = crossings and paths,
+-- f = flights, s = ships }, and the total; nil when no way is known (for the run trace, Trace.lua)
+function T.Parts(a, b)
+  local best, via, r = T.Time(a, b)
+  if not (a and b and best) or (not via and a.inst ~= b.inst) then return nil end
+  local t = { o = 0, r = 0, c = 0, f = 0, s = 0 }
+  if not via then t.o = best; return t, best end
+  local KIND = { road = "r", cross = "c", fly = "f", sail = "s" }
+  local i = via.i
+  t.o = best - r.dist[via.i]   -- the last stretch, and the first (below)
+  while r.prev[i] do
+    local e = r.prev[i][2]
+    local k = KIND[e.kind] or "o"
+    t[k] = t[k] + e.cost
+    i = r.prev[i][1]
+  end
+  t.o = t.o + (r.dist[i] or 0)
+  return t, best
+end
+
 -- /writs leg: everything WritPath weighed for one leg, for finding out why a route looks wrong
 function T.Explain(a, b)
   if not nodes then T.Build() end

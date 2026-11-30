@@ -11,14 +11,22 @@
 --   A,start,t,step before,step,map,x,y,bearing before,after,led before,led after   the arrow swung round as you moved
 --        led: j = Shortest Path Forever's journey, w = its ground path, r = a traced road, s = straight
 --   B,start,t,map,x y,x y,...     where you were, every 10 seconds while moving on the ground
---   L,start,combat,dead,ship,flying   seconds
+--   L,start,combat,dead,ship,flying   seconds (ship: waiting for it and on it)
+-- A leg is the way from where you were to the next customer (1.21.1), to compare what was recommended with what you did:
+--   D,start,t,end,how,quest,from map,x,y,to map,x,y,     how: done, changed (a re-plan), ended, open
+--     WritPath's seconds,straight rides,roads,paths,flights,ships (- when there's a teleport in it),its kinds of step,
+--     seconds in combat,dead,idle,ship,flying,yards on the ground,seconds mounted
+--   E,start,t,seconds,kinds,ground yards     Shortest Path Forever's own way for the leg that began at t
+--   W,start,t,map,x y,x y,...                its ground path, thinned
 -- t is seconds since the run started.
 
 local KEEP = 5                                 -- runs whose trace is kept
-local MAX = { R = 60, K = 200, A = 40, F = 60, B = 120 }   -- records of a kind per run (the oldest B go first)
+local MAX = { R = 60, K = 200, A = 40, F = 60, B = 120, D = 60, E = 60, W = 120 }   -- records of a kind per run (the oldest B go first)
 local EVERY, POINTS = 10, 14                   -- seconds between points of the trail; points in one record
 local SWING, MOVED, FAR = 120, 5, 30           -- degrees the arrow turns, yards you moved, yards to what it points at
 local DOCK = 100                               -- yards from the dock that count as waiting for the ship
+local LEG_MIN = 100                            -- yards: nearer than this, the next customer isn't a leg
+local THIN, PATH_MAX = 120, 60                 -- yards between the ground path's points, and how many
 
 local S = {}      -- this session's state: { run, route, n, since, mark, bx, ... }
 WritPath_TraceState = S   -- for tests
@@ -190,16 +198,145 @@ local function Lost(run, p, flying, dt)
   else
     local route = WritPath_CurrentRoute and WritPath_CurrentRoute()
     local s = route and route[WritPathNav.step or 1]
-    if s and s.done and s.done.sail and s.at and p and p.wx then
+    if not (s and s.done and s.done.sail) then S.dock = nil
+    elseif S.dock ~= s and s.at and p and p.wx then   -- at the dock: from here until it lands
       local ok, q = pcall(WritPath_Travel.Point, s.at[1], s.at[2], s.at[3])
-      if ok and q and q.wx and q.inst == p.inst and (q.wx - p.wx) ^ 2 + (q.wy - p.wy) ^ 2 <= DOCK ^ 2 then L.s = L.s + dt end
+      S.dock = ok and q and q.wx and q.inst == p.inst and (q.wx - p.wx) ^ 2 + (q.wy - p.wy) ^ 2 <= DOCK ^ 2 and s or nil
+    end
+    if S.dock then L.s = L.s + dt end
+  end
+end
+
+---------------------------------------------------------------- legs: what was recommended, and what you did
+local LETTER = { travel = "t", road = "r", fly = "f", learn = "l", ship = "s", via = "v", teleport = "h" }
+-- the next customer: their step, and the kinds of step on the way to it. Not while you're still buying.
+local function NextStop()
+  local route = WritPath_CurrentRoute and WritPath_CurrentRoute()
+  local n = WritPathNav.step or 1
+  if not (route and route[n]) or (route[n].done and route[n].done.ready) then return nil end
+  local kinds = ""
+  for i = n, #route do
+    local s = route[i]
+    if s.done and s.done.quests and s.at then return s, kinds ~= "" and kinds:sub(1, 20) or "-" end
+    kinds = kinds .. (LETTER[Kind(s)] or "t")
+  end
+end
+local function Copy(L) return { c = L.c, d = L.d, s = L.s, f = L.f } end
+local function LegRec(run, how)
+  local g = S.leg
+  local L = Tr(run).L or { c = 0, d = 0, s = 0, f = 0 }
+  local function R(v) return math.max(0, math.floor((v or 0) + 0.5)) end
+  local e = g.parts
+  return ("D,%d,%d,%d,%s,%d,%s,%s,%s,%s,%d,%d,%d,%d,%d,%d,%d"):format(run.start, g.t, T(run), how, g.q, g.from, g.to,
+    e and ("%d,%d,%d,%d,%d,%d"):format(R(g.est), R(e.o), R(e.r), R(e.c), R(e.f), R(e.s)) or "-,-,-,-,-,-", g.kinds,
+    R(L.c - g.L.c), R(L.d - g.L.d), R((run.idle or 0) - g.idle), R(L.s - g.L.s), R(L.f - g.L.f), R(g.yards), R(g.mounted))
+end
+local function EndLeg(run, how)
+  if S.leg and S.leg.from then Put(run, "D", LegRec(run, how)) end
+  if S.leg and S.leg.cancel then pcall(S.leg.cancel) end
+  S.leg = nil
+end
+-- a ground path, thinned to a point every THIN yards: W records, and its whole length
+local function PathOf(run, g, legs)
+  local yards, count, last = 0, 0, nil
+  local pts, ptsMap
+  local function Flush()
+    if pts and #pts > 0 then Put(run, "W", ("W,%d,%d,%d,%s"):format(run.start, g.t, ptsMap, table.concat(pts, ","))) end
+    pts = nil
+  end
+  local function Keep(q)
+    if count >= PATH_MAX or q.x < 0 or q.x > 100 or q.y < 0 or q.y > 100 then return end
+    if pts and (ptsMap ~= q.map or #pts >= POINTS) then Flush() end
+    if not pts then pts, ptsMap = {}, q.map end
+    pts[#pts + 1] = ("%.1f %.1f"):format(q.x, q.y); count = count + 1; last = q
+  end
+  local whole = true
+  for _, l in ipairs(legs) do
+    if l.mode == "walk" then
+      if type(l.waypoints) ~= "table" or #l.waypoints == 0 then whole = false
+      else
+        local prev
+        last = nil
+        for i, w in ipairs(l.waypoints) do
+          local ok, q = pcall(WritPath_Travel.Point, w.map, w.x * 100, w.y * 100)
+          if ok and q and q.wx then
+            if prev and prev.inst == q.inst then yards = yards + math.sqrt((q.wx - prev.wx) ^ 2 + (q.wy - prev.wy) ^ 2) end
+            if not last or i == #l.waypoints or last.inst ~= q.inst or (q.wx - last.wx) ^ 2 + (q.wy - last.wy) ^ 2 >= THIN ^ 2 then Keep(q) end
+            prev = q
+          else whole = false end
+        end
+        Flush()
+      end
     end
   end
+  Flush()
+  return whole and yards or nil
+end
+-- Shortest Path Forever's own way for the leg, asked once (again every 5 s while it's busy, for the first 20): its
+-- whole plan with the ground paths (PlanRoute), else the plan alone. From the leg's start, so your hearthstone and
+-- teleports, which only count from where you stand, stay out of it.
+local function AskSPF(run, g)
+  if g.asked or T(run) - g.t > 20 or GetTime() - (g.tried or -9) < 5 then return end
+  local api = ShortestPathForever and ShortestPathForever.API
+  if type(api) ~= "table" then g.asked = true; return end
+  g.tried = GetTime()
+  local function Got(route, paths)
+    if Run() ~= run or type(route) ~= "table" or type(route.legs) ~= "table" then return end
+    local kinds = {}
+    for _, l in ipairs(route.legs) do kinds[#kinds + 1] = tostring(l.mode or ""):lower():gsub("[^%l]", "") end
+    local yards = paths and PathOf(run, g, route.legs) or nil
+    Put(run, "E", ("E,%d,%d,%d,%s,%s"):format(run.start, g.t, math.max(0, math.min(99999, math.floor((tonumber(route.seconds) or 0) + 0.5))),
+      #kinds > 0 and table.concat(kinds, "."):sub(1, 60) or "-", yards and tostring(math.floor(yards + 0.5)) or "-"))
+  end
+  local a, b = g.a, g.b
+  if type(api.PlanRoute) == "function" then
+    local ok, cancel = pcall(api.PlanRoute, "WritPath trace", { map = a.map, x = a.x / 100, y = a.y / 100 }, { map = b.map, x = b.x / 100, y = b.y / 100 },
+      function(route) g.cancel = nil; Got(route, true) end)
+    if ok and type(cancel) == "function" then g.asked = true; if S.leg == g then g.cancel = cancel end end
+  elseif type(api.EstimateDetail) == "function" then
+    local ok, route = pcall(api.EstimateDetail, a.map, a.x / 100, a.y / 100, b.map, b.x / 100, b.y / 100)
+    if ok and type(route) == "table" then g.asked = true; Got(route, false) end
+  else g.asked = true end
+end
+local function Leg(run, p, flying, dt)
+  local s, kinds = NextStop()
+  local q = s and s.done.quests[1]
+  if S.leg and (not s or S.leg.q ~= q) then
+    EndLeg(run, C_QuestLog.IsQuestFlaggedCompleted(S.leg.q) and "done" or "changed")
+  end
+  if not s then S.ground = nil; return end
+  if not S.leg then
+    if flying or S.dock or not (p and p.wx) then return end   -- begins on the ground
+    local ok, b = pcall(WritPath_Travel.Point, s.at[1], s.at[2], s.at[3])
+    if not (ok and b and b.x) then return end
+    local g = { q = q, t = T(run), kinds = kinds, a = { map = p.map, x = p.x, y = p.y }, b = b, yards = 0, mounted = 0, idle = run.idle or 0,
+                L = Copy(Tr(run).L or { c = 0, d = 0, s = 0, f = 0 }) }
+    S.leg = g
+    if b.inst == p.inst and (b.wx - p.wx) ^ 2 + (b.wy - p.wy) ^ 2 < LEG_MIN ^ 2 then return end   -- you're there
+    g.from, g.to = ("%d,%.1f,%.1f"):format(p.map, p.x, p.y), ("%d,%.1f,%.1f"):format(b.map, b.x, b.y)
+    if not kinds:find("h") then
+      local ok2, parts, est = pcall(WritPath_Travel.Parts, p, b)
+      if ok2 and parts then g.parts, g.est = parts, est end
+    end
+    S.ground = nil
+  end
+  local g = S.leg
+  if not g.from then return end
+  AskSPF(run, g)
+  if flying or S.dock or not (p and p.wx) then S.ground = nil; return end
+  if WritPath_Open(IsMounted) then g.mounted = g.mounted + dt end
+  local o = S.ground
+  if o and o.inst == p.inst then
+    local d = math.sqrt((p.wx - o.wx) ^ 2 + (p.wy - o.wy) ^ 2)
+    if d < 60 * math.max(1, dt) then g.yards = g.yards + d end   -- further is a teleport or a portal
+  end
+  S.ground = { wx = p.wx, wy = p.wy, inst = p.inst }
 end
 
 -- a run begins (Planner.lua's StartRun, after its route is set)
 function WritPath_TraceStart(run)
   S.run, S.route, S.n, S.since, S.mark, S.fp, S.pts, S.last, S.aim, S.swung = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
+  S.leg, S.dock, S.ground = nil, nil, nil
   run.trace = {}
   run.trace.G = Setup(run)
   Flights(run, true)
@@ -210,7 +347,9 @@ function WritPath_TraceEnd(run, reason)
   if not run then return end
   if S.run == run then
     if S.route and S.route[S.n or 0] then EndStep(run, S.route[S.n], S.n, reason and "ended" or "done", S.since) end
+    EndLeg(run, (not reason or S.leg and C_QuestLog.IsQuestFlaggedCompleted(S.leg.q)) and "done" or "ended")
     FlushTrail(run)
+    S.dock, S.ground = nil, nil
     S.run, S.route, S.n, S.fp, S.last, S.aim = nil, nil, nil, nil, nil, nil
   end
   local runs = WritPathNav and WritPathNav.runs or {}
@@ -225,6 +364,7 @@ local function Tick(dt)
   local _, p = Spot()
   Lost(run, p, flying, dt)
   if flying then S.aim = nil else Arrow(run, p) end
+  Leg(run, p, flying, dt)
   since = since + dt
   if since >= EVERY then since = 0; Trail(run, p, flying) end
 end
@@ -247,9 +387,10 @@ function WritPath_TraceRecords(run, open)
   if open and S.run == run then FlushTrail(run) end
   local out = {}
   if tr.G then out[1] = tr.G .. "," .. (open and "u" or "f") end
-  for _, k in ipairs({ "F", "R", "K", "A", "B" }) do for _, r in ipairs(tr[k] or {}) do out[#out + 1] = r end end
+  for _, k in ipairs({ "F", "R", "K", "A", "B", "D", "E", "W" }) do for _, r in ipairs(tr[k] or {}) do out[#out + 1] = r end end
   local L = tr.L
   if L then out[#out + 1] = ("L,%d,%d,%d,%d,%d"):format(run.start, math.floor(L.c + 0.5), math.floor(L.d + 0.5), math.floor(L.s + 0.5), math.floor(L.f + 0.5)) end
+  if open and S.run == run and S.leg and S.leg.from then out[#out + 1] = LegRec(run, "open") end
   -- the step you're on now
   if open and S.run == run and S.route and S.route[S.n or 0] then
     local s, at = S.route[S.n], S.route[S.n].at

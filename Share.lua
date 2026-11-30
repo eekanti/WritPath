@@ -347,7 +347,8 @@ local MODES = { cheap = true, optimized = true, fast = true, mine = true, quick 
 local function W(v) return v ~= nil and #v <= 24 and v:match("^[%w%. %-]+$") ~= nil end
 local function Flag(v, unknown) return v == "0" or v == "1" or (unknown and v == "-") or false end
 local function Spot(f, i) return (f[i] == "-" and f[i + 1] == "-" and f[i + 2] == "-") or (Map(f[i]) and XY(f[i + 1], f[i + 2])) or false end
-local RUNCHECK = {
+local RUNCHECK
+RUNCHECK = {
   U = function(f) return #f == 12 and N(f[2], 1, 4e9) and MODES[f[3]] and N(f[4], 0, 99) and N(f[5], 0, 99) and N(f[6], 0, 1e6)
                      and N(f[7], 0, 1e6) and (f[8] == "-" or N(f[8], 0, 1e6)) and N(f[9], 0, 99)
                      and ((f[10] == "-" and f[11] == "-" and f[12] == "-") or (Map(f[10]) and XY(f[11], f[12]))) end,
@@ -373,6 +374,17 @@ local RUNCHECK = {
     end
     return true
   end,
+  -- legs (1.21.1): what was recommended and what you did
+  D = function(f)
+    if not (#f == 26 and N(f[2], 1, 4e9) and N(f[3], 0, 1e7) and N(f[4], 0, 1e7) and f[5]:match("^%l+$") and N(f[6], 1, 999999)
+            and Map(f[7]) and XY(f[8], f[9]) and Map(f[10]) and XY(f[11], f[12]) and (f[19] == "-" or f[19]:match("^%l+$"))) then return false end
+    for i = 13, 18 do if not (f[i] == "-" and f[13] == "-" or N(f[i], 0, 1e6)) then return false end end
+    for i = 20, 26 do if not N(f[i], 0, 1e6) then return false end end
+    return true
+  end,
+  E = function(f) return #f == 6 and N(f[2], 1, 4e9) and N(f[3], 0, 1e7) and N(f[4], 0, 99999) and #f[5] <= 60 and f[5]:match("^[%l%.%-]+$") ~= nil
+                     and (f[6] == "-" or N(f[6], 0, 1e6)) end,
+  W = function(f) return RUNCHECK.B(f) end,
   L = function(f) return #f == 6 and N(f[2], 1, 4e9) and N(f[3], 0, 1e7) and N(f[4], 0, 1e7) and N(f[5], 0, 1e7) and N(f[6], 0, 1e7) end,
 }
 local function ValidRun(rec)
