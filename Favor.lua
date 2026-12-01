@@ -56,6 +56,9 @@ end
 function WritPath_FavorPlan(target, noBags)   -- noBags: plan as if your bags were empty (buy everything)
   local Price = WritPath_Price
   local level = WritPath_Open(UnitLevel, "player") or 60
+  -- too low to open any crate (a bank alt): the crates are for another character, so all of them are planned
+  local forOther = level < 10
+  if forOther then level = 60 end
   local used, owned = {}, {}
   local function Own(id) if owned[id] == nil then owned[id] = noBags and 0 or Count(id) end; return owned[id] end
   local function Buy(id, want)   -- cost of having `want` of it: buy what you don't own
@@ -97,12 +100,13 @@ function WritPath_FavorPlan(target, noBags)   -- noBags: plan as if your bags we
     earned, cost, back = earned + c[4], cost + best.crate + best.fill, back + c[5]
     local key = c[1] .. ":" .. best.fi
     local p = byKey[key]
-    if not p then p = { crate = c[1], name = c[2], favor = c[4], silver = c[5], mat = f[1], n = f[2], count = 0, cost = 0 }; byKey[key] = p; picks[#picks + 1] = p end
+    if not p then p = { crate = c[1], name = c[2], favor = c[4], level = c[3], silver = c[5], mat = f[1], n = f[2], count = 0, cost = 0 }; byKey[key] = p; picks[#picks + 1] = p end
     p.count, p.cost = p.count + 1, p.cost + best.crate + best.fill
   end
   table.sort(picks, function(a, b) return (a.cost - a.silver * a.count) / (a.favor * a.count) < (b.cost - b.silver * b.count) / (b.favor * b.count) end)
   return { favor = true, target = target, earned = earned, cost = cost, back = back, picks = picks, used = used,
-           owned = owned, lockedOut = lockedOut, route = {}, noBags = noBags or nil }
+           owned = owned, lockedOut = lockedOut, route = {}, noBags = noBags or nil,
+           forOther = forOther or nil }
 end
 
 -- the planner's rows, summary and note for a Favor plan
@@ -120,6 +124,7 @@ function WritPath_FavorView(plan)
     local bags = {}
     if crates > 0 then bags[#bags + 1] = crates == p.count and "the crates" or (crates .. " crates") end
     if mats > 0 then bags[#bags + 1] = mats == p.count * p.n and ("the " .. mat) or (mats .. " " .. mat) end
+    local opens = plan.forOther and (" · level %d to open"):format(p.level) or ""
     local note = #bags > 0 and ("\n" .. GREY .. "from your bags (free): " .. table.concat(bags, " and ") .. "|r") or ""
     -- the silver back pays for more than you spend: a profit, not a cost
     local perText = per < 0 and (G .. Coins(-per) .. " profit per Favor|r") or (GREY .. Coins(per) .. " per Favor|r")
@@ -128,12 +133,12 @@ function WritPath_FavorView(plan)
     local chips = { { per < 0 and (Coins(-per) .. " profit / Favor") or (Coins(per) .. " / Favor"), per < 0 and "good" or "info" } }
     if #bags > 0 then chips[#chips + 1] = { "from bags", "good" } end
     rows[#rows + 1] = {
-      ("%s%dx|r Waylaid Crate: %s\n%sfill each with %d %s · %d Favor and %s back each|r%s"):format(G, p.count, p.name, GREY, p.n,
-        mat, p.favor, Coins(p.silver), note),
+      ("%s%dx|r Waylaid Crate: %s\n%sfill each with %d %s · %d Favor and %s back each%s|r%s"):format(G, p.count, p.name, GREY, p.n,
+        mat, p.favor, Coins(p.silver), opens, note),
       ("%s%s|r\n%s"):format(Y, Coins(p.cost), perText),
       writ = true, numText = p.count .. "x", name = "Waylaid Crate: " .. p.name,
       tier = ({ Apprentice = "Ap", Journeyman = "J", Expert = "E", Artisan = "A" })[tierWord],
-      sub = ("%sfill each with %d %s · %d Favor and %s back each|r%s"):format(GREY, p.n, mat, p.favor, Coins(p.silver), note),
+      sub = ("%sfill each with %d %s · %d Favor and %s back each%s|r%s"):format(GREY, p.n, mat, p.favor, Coins(p.silver), opens, note),
       price = "|cFF38BDF8" .. Coins(p.cost) .. "|r", chips = chips,
     }
   end
@@ -153,7 +158,7 @@ function WritPath_FavorView(plan)
   end
   local note = "Cheapest crate and filling first, at your last scan's prices"
     .. (plan.noBags and " (everything bought: what's in your bags is left alone). " or " (crates and materials in your bags count as free). ")
-    .. ""
+    .. (plan.forOther and "You're too low to open crates: mail the crates and materials to the character who'll hand them in. " or "")
     .. "Fill each crate by right-clicking it, then hand the Sealed crates to Dokimi at the Durotar Supply camp, just west of the Crossroads "
     .. "(Alliance: Marcy Baker, Three Corners, Redridge). Artisan crates are left out until what they pay is known."
     .. (have and (" You have " .. have .. " Merchant's Favor.") or "")
@@ -192,8 +197,9 @@ function WritPath_FavorStart(plan)
   -- a writ route still under way keeps its shopping next to this; otherwise this is the whole list
   if not (WritPath_RouteActive and WritPath_RouteActive()) then WritPathNav.shopList = {} end
   if WritPath_AddToShopList then WritPath_AddToShopList(list) end
-  Print(("Favor shopping: %d crates for %d Merchant's Favor, %s at the auction house. Fill each crate (right-click), then hand the Sealed crates to Dokimi at the Durotar Supply camp, just west of the Crossroads."):format(
-    (function() local n = 0; for _, p in ipairs(plan.picks) do n = n + p.count end; return n end)(), plan.earned, Coins(plan.cost)))
+  Print(("Favor shopping: %d crates for %d Merchant's Favor, %s at the auction house. Fill each crate (right-click), then hand the Sealed crates to Dokimi at the Durotar Supply camp, just west of the Crossroads.%s"):format(
+    (function() local n = 0; for _, p in ipairs(plan.picks) do n = n + p.count end; return n end)(), plan.earned, Coins(plan.cost),
+    plan.forOther and " This character is too low to open crates: mail everything to the one who'll hand them in." or ""))
 end
 
 -- something on the shopping list was skipped: the crates that needed it go too, and their other half with them
