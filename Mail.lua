@@ -9,7 +9,7 @@
 
 local M = {}
 WritPath_Mail = M
-local RESERVE = 2          -- bag slots kept for coin pouches
+local RESERVE = 2          -- bag slots kept spare when a run is planned (coin pouches, loot); see Reserve
 local STOP_SECS = 60       -- seconds a mailbox stop takes, with getting to it (a detour must be worth it)
 local NEAREST = 4          -- mailboxes tried near each end of a leg
 local OLD = 20             -- learned mailboxes closer than this many yards to a known one are the same
@@ -36,6 +36,19 @@ local function Free()
   return free
 end
 M.Free = Free
+-- bag slots `n` more of an item take (they top up a stack you already have first)
+local function NewSlots(id, n)
+  local st, have = Stack(id), Bag(id)
+  return math.ceil((have + n) / st) - math.ceil(have / st)
+end
+-- coin pouches from hand-ins, not opened yet: each is in the way of what the next stretch needs
+local POUCHES = { 284584, 284585, 284586 }
+local function Pouches()
+  local n = 0
+  for _, id in ipairs(POUCHES) do n = n + Bag(id) end
+  return n
+end
+local function OpenPouches(n) return n == 1 and "Open your Coin Pouch" or ("Open your %d Coin Pouches"):format(n) end
 
 ---------------------------------------------------------------- what's in the mail
 local relevant
@@ -145,9 +158,10 @@ local function Loads(route)
     local req, n = p.w.req, p.w.n or 1
     if req then
       local have = math.min(Left(req), n)
-      left[req] = left[req] - have
+      local st, before = Stack(req), left[req]
+      left[req] = before - have
       s.from = n - have
-      if have > 0 then s.frees = s.frees + math.ceil(have / Stack(req)) end
+      s.frees = s.frees + math.ceil(before / st) - math.ceil(left[req] / st)   -- (a stack writs share: freed by the last)
       if s.from > 0 then s.slots = s.slots + math.ceil(s.from / Stack(req)); s.items = s.items + s.from end
     else s.from = 0 end
     out[i] = s; total = total + s.slots
@@ -177,17 +191,34 @@ local function Gap(a, b, secs)
   return at and math.max(0, best) + STOP_SECS or math.huge, at
 end
 M.Gap, M.Loads = Gap, Loads   -- for tests
+-- How many slots to leave spare: 2 when a run is planned. On the way, slots lost since then (a pouch, loot) come out of
+-- those 2, so the stops stay as planned; more than 2 lost, or more room than before, and it's planned afresh.
+local function Reserve(free, held, keep)
+  local room = free + held   -- the slots the run has: free ones, and those its own things are in
+  local was = WritPathChar and WritPathChar.mailRoom
+  if not keep and not (WritPath_RouteActive and WritPath_RouteActive()) then return RESERVE end
+  local lost = was and was - room
+  if not lost or lost < 0 or lost > RESERVE then
+    if keep then WritPathChar = WritPathChar or {}; WritPathChar.mailRoom = room end
+    return RESERVE
+  end
+  return RESERVE - lost
+end
+M.Reserve = Reserve   -- for tests
 -- The mailbox stops of a plan, or nil when it needs none: everything's in your bags, or it all fits and none of it was
 -- seen in the mailbox (then it's collected before you leave, as always). { [stop] = { m, list, items, secs } }, with
 -- count and secs for the whole route. The customers keep their order: the best places to refill are found for it.
-function M.Layout(plan, secs)
+-- keep: this plan becomes the route, so its room is remembered (WritPathChar.mailRoom).
+function M.Layout(plan, secs, keep)
   local route = plan and plan.route
   if not route or #route == 0 or not plan.start or (WritPathNav and WritPathNav.noMailStops) then return nil end
   local free = Free(); if not free then return nil end
   for _, p in ipairs(route) do if not p.pos then return nil end end
   local load, total = Loads(route)
   if total == 0 then return nil end
-  local cap, known = math.max(1, free - RESERVE), false
+  local held = 0
+  for _, s in ipairs(load) do held = held + s.frees end
+  local cap, known = math.max(1, free - Reserve(free, held, keep)), false
   for _, s in ipairs(load) do
     if s.scroll and WritPath_MailCount(s.p.id) > 0 or s.from > 0 and WritPath_MailCount(s.p.w.req) > 0 then known = true end
   end
@@ -264,6 +295,8 @@ function M.StepDone(list) return #(M.Missing(list)) == 0 end
 function M.Lines(r)
   local G = "|cFF00FF25"
   local lines = { ("{mail} At the mailbox in %s%s|r take:"):format(G, (r.m.name or "town")) }
+  local pouches = Pouches()
+  if pouches > 0 then lines[#lines + 1] = "{item} |cFFFCDC00" .. OpenPouches(pouches) .. "|r first, for the bag space." end
   for _, t in ipairs((M.Missing(r.list))) do
     local what = {}
     for _, x in ipairs(t.takes) do what[#what + 1] = x[1] == t.e.id and "writ" or (Name(x[1]) .. (x[2] > 1 and (" x" .. x[2]) or "")) end
@@ -274,12 +307,23 @@ function M.Lines(r)
 end
 
 ---------------------------------------------------------------- collecting
--- what to take now: the mailbox step you're on, else the next one; for a route that all fits, everything it needs
+-- what to take now: the next mailbox step, once the customers before it are done (their things are still in your bags,
+-- and taking more would use the room kept for pouches); for a route that all fits, everything it needs
 function M.Want()
   local route = WritPath_CurrentRoute and WritPath_CurrentRoute()
   local n = WritPathNav and WritPathNav.step or 1
   if not route or #route == 0 then return nil end
-  for i = n, #route do if route[i].done and route[i].done.mail and not (WritPathNav.manual or {})[i] then return route[i].done.mail end end
+  for i = n, #route do
+    local d = route[i].done
+    if d and not (WritPathNav.manual or {})[i] then
+      if d.mail then return d.mail end
+      for _, q in ipairs(d.quests or {}) do
+        if not Done(q) then   -- a customer first: nothing to take, if this route has mailbox steps at all
+          for k = 1, #route do if route[k].done and route[k].done.mail then return nil end end
+        end
+      end
+    end
+  end
   local s = route[n]
   local rd = s and s.done and s.done.ready
   if not rd then return nil end
@@ -298,14 +342,14 @@ local function Inbox(id)
 end
 -- the attachment to take for `need` more of an item: just enough, else the smallest that's more, else the biggest
 local function Pick(id, need)
-  local best, bi, ba
+  local best, bi, ba, bc
   Each(function(i, a, iid, c)
     if iid == id then
       local score = c == need and 0 or c > need and c or 1e6 - c
-      if not best or score < best then best, bi, ba = score, i, a end
+      if not best or score < best then best, bi, ba, bc = score, i, a, c end
     end
   end)
-  return bi, ba
+  return bi, ba, bc
 end
 local job   -- { want = list, id, had, at, taken }
 local btn
@@ -318,8 +362,14 @@ local function Stop(msg)
 end
 local function Slots(t)
   local n = 0
-  for _, x in ipairs(t.takes) do n = n + (x[1] == t.e.id and 1 or math.ceil(x[2] / Stack(x[1]))) end
+  for _, x in ipairs(t.takes) do n = n + NewSlots(x[1], x[2]) end
   return n
+end
+local function Full(need, free, writs)
+  local n = Pouches()
+  Stop(("Your bags are full (%d more slot%s needed): %d of the writs for this stretch %s still in the mailbox.%s"):format(
+    need - free, need - free == 1 and "" or "s", writs, writs == 1 and "is" or "are",
+    n > 0 and (" " .. OpenPouches(n) .. " and press Collect again.") or ""))
 end
 local function Step()
   if not job then return end
@@ -343,13 +393,12 @@ local function Step()
   end
   -- a writ is only begun when all of it fits
   local free = Free() or 0
-  if job.q ~= t.e.q and Slots(t) > free then
-    Stop(("Your bags are full: %d of the writs for this stretch are still in the mailbox."):format(#todo)); return
-  end
+  if job.q ~= t.e.q and Slots(t) > free then Full(Slots(t), free, #todo); return end
   job.q = t.e.q
   local id, need = t.takes[1][1], t.takes[1][2]
-  local i, a = Pick(id, need)
+  local i, a, count = Pick(id, need)
   if not i then Stop("The mailbox changed: press Collect again."); return end
+  if NewSlots(id, count) > free then Full(NewSlots(id, count), free, #todo); return end   -- (a bigger stack than needed)
   job.id, job.had, job.at = id, Bag(id), GetTime()
   TakeInboxItem(i, a)
 end

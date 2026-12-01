@@ -174,8 +174,8 @@ the current step when that one is done.
 - **Learn the flight path at X, then fly to Y**: routes also use your faction's flight paths you haven't learned
   yet. Riding up to one learns it, and you can take off from it straight away to any you have.
 - The rest of the trip is worked out again from where you stand after each hand-in, whenever you gain a flight
-  path, and when you enter a new zone. On a new zone the route you're on is kept unless the new one is at least
-  90 seconds quicker (chat only says so when the way ahead changes).
+  path, and when you enter a new zone. The order you're on is kept unless another is at
+  least 90 seconds, and 5% of the trip left, quicker (chat only says so when the way ahead changes).
 - If a step gets stuck, tick its box to skip it; untick it to undo that.
 
 The footer under the guide shows the running plan's money: **cost** (what you actually paid once you've bought,

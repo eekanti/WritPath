@@ -102,8 +102,8 @@ function Learn()
     local old = WritPathLearned[id]
     -- not read yet, or read before WritPath knew which copy is the real one: read it (again) from the quest log
     local stale = type(old) == "table" and old.src ~= "turnin" and not old.checked
-    if (not old or stale) and InLog(w.q) then
-      local base = w.c and CUST[w.c]
+    local base = w.c and CUST[w.c]
+    if (not old or stale) and InLog(w.q) and not (base and base.nopin) then
       local pin = FindPin(w.q, base and base.map)
       if not pin then missing = true end
       if pin then
@@ -170,6 +170,7 @@ function Customer(id)
   local base = w.c and CUST[w.c]
   local LW = WritPathLearned or {}
   local L = LW[id]
+  if base and base.nopin and type(L) == "table" and L.src ~= "turnin" then L = nil end   -- the game's own pin is wrong there
   if type(L) == "table" and L.map and L.src ~= "turnin" then
     -- a pin saved before WritPath knew which copy is the real one, for a writ no longer in your log (so it can't
     -- be read again): moved onto the zone it lies in
@@ -459,7 +460,7 @@ end
 ---------------------------------------------------------------- the writs you already have, in the best order
 -- best order from where you stand: every order tried (with pruning) up to EXACT stops, else insertion + 2-opt
 local EXACT = 10
-local function BestOrder(start, stops, quick)
+local function BestOrder(start, stops, quick, seed)   -- seed: an order you're on ({ writ ids }); the answer is never longer than it
   local n = #stops
   if n <= 1 then return stops end
   -- the same writs always go in the same order, whichever plan they came from
@@ -490,6 +491,7 @@ local function BestOrder(start, stops, quick)
     F[1], B[1] = 0, 0
     for k = 2, n do F[k] = F[k - 1] + T[order[k - 1]][order[k]]; B[k] = B[k - 1] + T[order[k]][order[k - 1]] end
   end
+  local function TwoOpt()
   Sums()
   local passes, improved = 0, true
   while improved and passes < 50 do
@@ -510,6 +512,17 @@ local function BestOrder(start, stops, quick)
       end
     end
   end
+  end
+  TwoOpt()
+  -- the order you're on, improved the same way: a fresh search of a long route can miss it by minutes (1.22.2)
+  local fresh, mine = order, nil
+  if seed then
+    local at, o = {}, {}
+    for i, s in ipairs(stops) do at[s.id] = i + 1 end
+    for _, id in ipairs(seed) do if at[id] then o[#o + 1] = at[id]; at[id] = nil end end
+    if #o == n then order = o; TwoOpt(); mine, order = order, fresh end
+  end
+  if mine and Len(mine) <= Len(fresh) then order = mine end
   -- exact: try every order, dropping any branch already longer than the best found
   if n <= EXACT and not quick then
     local bestLen, bestOrder = Len(order), { unpack(order) }
@@ -533,7 +546,7 @@ local function BestOrder(start, stops, quick)
   -- back. Move stops and reverse stretches while the time with teleports gets shorter.
   local tps = not quick and Travel.Teleports and Travel.Teleports() or {}
   if #tps > 0 then
-    local D = {}
+    local exact, D = order, {}
     for k, tp in ipairs(tps) do D[k] = {}; for j = 2, n + 1 do D[k][j] = tp.cast + Secs(tp.dest, pts[j]) end end
     local function Score(o)
       local legs, t, p = {}, 0, 1
@@ -542,6 +555,7 @@ local function BestOrder(start, stops, quick)
       return t - saved
     end
     local best, passes, better = Score(order), 0, true
+    for _, o in ipairs({ exact, mine or exact }) do local sc = Score(o); if sc < best then order, best = o, sc end end
     while better and passes < 20 do
       better, passes = false, passes + 1
       for i = 1, n do
@@ -572,7 +586,7 @@ local function BestOrder(start, stops, quick)
 end
 
 -- writs in your bags or quest log (not yet handed in today), in the best order
-local function PlanOwned(only, skipQuest, planned, ready, priced)   -- priced: planning to buy (leave out what can't be had)   -- only: just these writ ids; skipQuest: a quest just handed in;
+local function PlanOwned(only, skipQuest, planned, ready, priced, seed)   -- priced: planning to buy (leave out what can't be had)   -- only: just these writ ids; skipQuest: a quest just handed in;
                                                      -- planned: the "only" writs count even if not bought yet;
                                                      -- ready: only writs you can hand in now (their item in your bags)
   if not Job.keep then Travel.Reset(); ResetMemo() end   -- PlanBoth starts afresh once for all its passes
@@ -613,7 +627,7 @@ local function PlanOwned(only, skipQuest, planned, ready, priced)   -- priced: p
     end
   end
   local start = Travel.StartPoint()
-  local route = BestOrder(start, stops)
+  local route = BestOrder(start, stops, nil, seed)
   local rep, cost, pouches = 0, 0, 0
   for _, p in ipairs(route) do rep, cost, pouches = rep + p.rep, cost + p.cost, pouches + PouchAverage(p.w.tier) end
   return ApplyTeleports({ route = route, rep = rep, cost = cost, secs = PathSecs(start, route), pouches = pouches, target = rep,
@@ -1116,7 +1130,7 @@ end
 local FP_DETOUR, GREY_ = 1e9, "|cFFAAAAAA"   -- any flight path you lack in a zone the route takes you to
 local function Steps(plan)
   local steps, buy, quests, items, suggested, writs = {}, {}, {}, {}, {}, {}
-  local ml = WritPath_Mail and WritPath_Mail.Layout(plan, Secs)   -- mailbox stops, where the route needs them
+  local ml = WritPath_Mail and WritPath_Mail.Layout(plan, Secs, true)   -- mailbox stops, where the route needs them
   for _, p in ipairs(plan.route) do
     if not p.have then buy[#buy + 1] = "{buy} " .. Y .. "Craftsman's Writ: " .. p.w.name .. "|r" end
     if p.need > 0 then
@@ -2283,6 +2297,7 @@ goBtn:SetScript("OnClick", function()
   -- the writs of this plan, so the route can be rebuilt without one that can't be bought
   WritPathNav.planIds, WritPathNav.dropped = {}, {}
   WritPathNav.skipWrit, WritPathNav.skipFp = nil, nil   -- a new route: nothing skipped yet
+  if WritPathChar then WritPathChar.mailRoom = nil end   -- and its bag room is taken as it is now (Mail.lua)
   for _, p in ipairs(current.route) do WritPathNav.planIds[p.id] = true end
   WritPath_SetRoute(Steps(current), ("Writs: %d rep"):format(current.rep),
                     ("Planned writs handed in: |cFF00FF25%d rep|r"):format(current.rep))
@@ -2304,6 +2319,9 @@ goBtn:SetScript("OnClick", function()
     StartRun(current)
   end
   f:Hide()
+  local lost = {}
+  for _, l in ipairs(current.unknown or {}) do lost[#lost + 1] = l.w.name end
+  if #lost > 0 then Print("Not on the route: " .. table.concat(lost, ", ") .. ". WritPath doesn't know yet where they go: open the writ, and its map pin tells it.") end
   Print(("Route set: %d writs, %d rep, ~%d min."):format(#current.route, current.rep, Minutes(current.secs))
         .. (current.later and #current.later > 0 and (" " .. #current.later .. " left out.") or ""))
 end)
@@ -2571,7 +2589,9 @@ local function Reroute(q, why, quiet)
   if not onRoute or not next(left) then return end
   -- once you've left the auction house, a writ still missing its item comes off the route (it's listed as waiting)
   local past = (WritPathNav.step or 1) > 1
-  local plan = PlanOwned(left, q, nil, past)
+  local seed = {}
+  for _, st in ipairs(WritPathNav.route) do if st.writ then seed[#seed + 1] = st.writ end end
+  local plan = PlanOwned(left, q, nil, past, nil, seed)
   if #plan.route == 0 then return end
   -- a re-plan keeps the order you're on unless the new one is clearly quicker (1.19.2: a mage told to teleport to
   -- Ironforge was sent somewhere else on landing, over and over, for a few seconds saved; 1.21.0: after a hand-in or a
@@ -2590,7 +2610,14 @@ local function Reroute(q, why, quiet)
     local used, saved = PlanTeleports(plan.start, old)
     local secs = math.max(0, PathSecs(plan.start, old) - saved)
     gain = secs - (plan.secs or 0)
-    if gain < 90 then
+    if WritPath_Mail and not same then   -- with the mailbox stops each order needs
+      local a = WritPath_Mail.Layout({ route = old, start = plan.start }, Secs)
+      local b = WritPath_Mail.Layout(plan, Secs)
+      gain = gain + (a and a.secs or 0) - (b and b.secs or 0)
+    end
+    -- 1.22.2: or 5% of what's left of the trip, whichever is more. Over a long route the estimates move by minutes as you
+    -- go (a player's run switched for 187 s and back again for 194 s, 100 seconds later).
+    if gain < math.max(90, 0.05 * secs) then
       local nq, oq = plan.route[1].w.q, old[1].w.q
       if quiet then
         if not same and WritPath_TraceReplan then WritPath_TraceReplan(why, oq, nq, gain, false, #old) end

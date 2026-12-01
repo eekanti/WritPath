@@ -45,6 +45,12 @@ Trips taken in game with WritPath's recorder and shipped as a starting point (20
 both ways (Powderfuse Port <-> Steamwheedle Port), the Thunder Bluff - Undercity and Orgrimmar - Badlands zeppelins, road crossings (Barrens <-> Thousand Needles, Mulgore <->
 Thunder Bluff, Undercity -> Tirisfal) and three flight times. Nothing in this file is copied from another addon.
 
+## Twelve Artisan customers (WritDB.lua)
+
+Who takes twelve Artisan writs, and where they stand (2026-12-01), is from the Icy Veins WoW: Forever database and Wowhead
+(customers marked `src = "icyveins"` or `src = "wowhead"`; items of two writs from Wowhead), checked against QuestieDB where
+it has them. Only these facts were used.
+
 ## Mailboxes and Azshara's teleport (WritPathData.lua)
 
 Where mailboxes stand (2026-11-30) is from the classic-db game object list, as **Shortest Path Forever**'s
