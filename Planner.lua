@@ -1309,6 +1309,11 @@ hearthChk.safe:SetChecked(WritPathChar and WritPathChar.safe and true or false)
 for _, w in ipairs({ repBox, planBtn }) do
   w:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP"); GameTooltip:SetText("Plan")
+    if WritPathNav and WritPathNav.planFor == "favor" then
+      GameTooltip:AddLine("Type how much Merchant's Favor you want: the cheapest Waylaid Crates and fillings to earn it, at your last scan's prices.", 1, 1, 1, true)
+      GameTooltip:AddLine("Untick Bags to buy everything, leaving what's in your bags alone.", 1, 1, 1, true)
+      GameTooltip:Show(); return
+    end
     GameTooltip:AddLine("With a rep target: the cheapest writs to reach it, the fastest, and the optimized mix of the two, starting from the writs you have.", 1, 1, 1, true)
     GameTooltip:AddLine("Leave it empty: just the writs you have, in the shortest order.", 1, 1, 1, true)
     GameTooltip:Show()
@@ -2203,6 +2208,8 @@ local function SetMode(favor)
   modeBtn:SetText(favor and "Favor" or "Rep"); FitWidth(modeBtn)
   bagsChk:SetChecked(not WritPathNav.favorNoBags)
   if favor then bagsChk:Show(); bagsL:Show() else bagsChk:Hide(); bagsL:Hide() end
+  -- Hearth and Safe are about the route: Favor buying has none
+  for _, w in ipairs({ hearthChk, hearthL, hearthChk.safe, hearthChk.safeL }) do if favor then w:Hide() else w:Show() end end
   PlaceHearth()
   repBox:SetText("")   -- you type the target: nothing planned you didn't ask for
 end
