@@ -395,7 +395,7 @@ local Decide, PlanAhead
 function Search(target)
   holdUntil = 0
   if browseFor and browseFor ~= aheadWaiting then variants[browseFor], browseFor = nil, nil end   -- left half way: start over next time
-  state.pick, state.sendBuy, state.busy = nil, false, nil
+  state.pick, state.sendBuy, state.busy, state.hold = nil, false, nil, nil
   if target then state.it = target else state.i, state.it = NextItem() end
   if not state.it then state.phase = "done"; Render(); return end
   local c = cache[state.it.id]
@@ -593,7 +593,7 @@ end
 -- click itself: when the auction house is busy then, the button asks for another click once it's free
 local function SendBuy()
   local p = state.pick
-  state.sendBuy, state.since, state.busy = false, GetTime(), nil
+  state.sendBuy, state.since, state.busy, state.hold = false, GetTime(), nil, nil
   if p.kind == "item" then
     pending[p.auctionID] = { it = state.it, qty = p.qty, paid = p.total }
     C_AuctionHouse.PlaceBid(p.auctionID, p.bid or p.total)
@@ -609,7 +609,8 @@ local function Buy()
   if p.kind == "item" or p.kind == "commodity" then
     state.phase = p.kind == "item" and "buying" or "quote"
     if p.kind == "item" then
-      if not Ready() then state.phase, state.busy = "ready", true; Render(); return end   -- click again when it's free
+      -- click again when it's free; no lookups ahead until then, or one goes out the moment it's free (1.22.4)
+      if not Ready() then state.phase, state.busy, state.hold = "ready", true, true; Render(); return end
       state.paid = p.total
     end
     state.sendBuy = true
@@ -878,7 +879,7 @@ ev:SetScript("OnUpdate", WritPath_Timed("buyer update", function()
     queued, waiting = true, false   -- no answer: the lookup was lost, ask again (the others first, if any wait)
     if browseFor == state.it.id then variants[browseFor], browseFor = nil, nil end
     if #ahead > 0 then holdUntil = GetTime() + 1 end
-  elseif MODERN and not waiting and not aheadWaiting and #ahead > 0
+  elseif MODERN and not waiting and not aheadWaiting and #ahead > 0 and not state.hold
          and state.phase ~= "buying" and state.phase ~= "quote" and state.phase ~= "confirm" and Ready() then
     for i, id in ipairs(ahead) do   -- the first one that's loaded
       if Loaded(id) then
