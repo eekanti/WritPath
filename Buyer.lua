@@ -436,6 +436,12 @@ local function Ready()
   if MODERN then return not C_AuctionHouse.IsThrottledMessageSystemReady or C_AuctionHouse.IsThrottledMessageSystemReady() end
   return CanSendAuctionQuery and CanSendAuctionQuery()
 end
+-- the mouse is on a Buy button for an auction (a bid needs the click itself): no lookups ahead now, so the
+-- click finds the auction house free (1.22.5)
+local function Aiming()
+  return state.phase == "ready" and state.pick and state.pick.kind == "item" and mainBtn and mainBtn:IsShown()
+     and mainBtn.IsMouseOver and mainBtn:IsMouseOver() == true
+end
 local function SendQuery(id)
   if MODERN then
     -- one search: the game answers with commodity results or item results, whichever this item is
@@ -879,7 +885,7 @@ ev:SetScript("OnUpdate", WritPath_Timed("buyer update", function()
     queued, waiting = true, false   -- no answer: the lookup was lost, ask again (the others first, if any wait)
     if browseFor == state.it.id then variants[browseFor], browseFor = nil, nil end
     if #ahead > 0 then holdUntil = GetTime() + 1 end
-  elseif MODERN and not waiting and not aheadWaiting and #ahead > 0 and not state.hold
+  elseif MODERN and not waiting and not aheadWaiting and #ahead > 0 and not state.hold and not Aiming()
          and state.phase ~= "buying" and state.phase ~= "quote" and state.phase ~= "confirm" and Ready() then
     for i, id in ipairs(ahead) do   -- the first one that's loaded
       if Loaded(id) then
@@ -898,4 +904,5 @@ ev:SetScript("OnUpdate", WritPath_Timed("buyer update", function()
   end
 end))
 
-WritPath_BuyerInternals = { State = state, Click = Click, AltClick = AltClick, Search = Search, Cache = function() return cache end }
+WritPath_BuyerInternals = { State = state, Click = Click, AltClick = AltClick, Search = Search, Cache = function() return cache end,
+                            Button = function() return mainBtn end }

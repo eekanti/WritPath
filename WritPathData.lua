@@ -47,6 +47,11 @@ WritPath_Data = {
   -- flight times in seconds between flight points (taxi node ids), either direction
   flights = {
     { 40, 30, 87 }, { 23, 22, 224 }, { 11, 21, 336 },
+    -- Forever's own flight points, missing from RestedXP's and Polestar's lists (timed in game, 2026-12-06):
+    -- 3203 Rog'mar (Riverglades), 3242 Tainted Foothills and 559 Summit of Eternity (Mount Hyjal)
+    { 11, 3203, 582 }, { 13, 3203, 443 }, { 21, 3203, 128 }, { 56, 3203, 154 },
+    { 23, 3242, 309 }, { 25, 3242, 379 }, { 44, 3242, 161 }, { 53, 3242, 80 },
+    { 23, 559, 346 }, { 53, 559, 116 }, { 559, 3242, 37 },
   },
   -- where every flight master stands (QuestieDB's WoW Forever data, GPL-3.0: facts only, 2026-11-16):
   -- { zone, x, y, faction (H, A or AH) }. A safety net for placing the flight points you know.
