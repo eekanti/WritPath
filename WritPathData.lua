@@ -17,6 +17,9 @@ WritPath_Data = {
   noRoad = {
     { 1433, 1435 },   -- Redridge Mountains / Swamp of Sorrows: only the mountain path below (2026-11-16)
     { 1427, 1432, "H" },   -- Searing Gorge / Loch Modan: a locked gate, its key is an Alliance quest (2026-11-28)
+    -- Mount Hyjal (Forever): the only way in on foot is Darkwhisper Gorge, from Winterspring. A route walked in from
+    -- Azshara over the mountains (CurseForge comment, 2026-12-07)
+    { 1447, 2482 }, { 1448, 2482 }, { 1440, 2482 }, { 1450, 2482 },
   },
   -- paths that wind through mountains: waypoints on the "from" zone's map, in order, then the crossing
   paths = {
@@ -31,6 +34,7 @@ WritPath_Data = {
     { from = 1412, to = 1456, x = 39.8, y = 29.2 },   -- Mulgore -> Thunder Bluff (lift)
     { from = 1458, to = 1420, x = 66.3, y = 0.8 },    -- Undercity -> Tirisfal Glades
     { from = 1431, to = 1434, x = 44.8, y = 84.6 },   -- Duskwood -> Stranglethorn Vale (the road south)
+    { from = 1452, to = 2482, x = 50.3, y = 83.0 },   -- Winterspring -> Mount Hyjal (Darkwhisper Gorge; a player's export, 2026-12-07)
     -- without these, a fresh install only knew Deadwind Pass by way of Swamp of Sorrows, and a route from
     -- Stranglethorn went straight over the mountains into it (bug report, 2026-11-24)
     { from = 1431, to = 1430, x = 90.5, y = 41.0 },   -- Duskwood -> Deadwind Pass (the road east from Darkshire)
@@ -52,6 +56,7 @@ WritPath_Data = {
     { 11, 3203, 582 }, { 13, 3203, 443 }, { 21, 3203, 128 }, { 56, 3203, 154 },
     { 23, 3242, 309 }, { 25, 3242, 379 }, { 44, 3242, 161 }, { 53, 3242, 80 },
     { 23, 559, 346 }, { 53, 559, 116 }, { 559, 3242, 37 },
+    { 52, 3242, 80 },   -- Alliance Everlook: the same short hop as the Horde's, their flight masters stand side by side
   },
   -- where every flight master stands (QuestieDB's WoW Forever data, GPL-3.0: facts only, 2026-11-16):
   -- { zone, x, y, faction (H, A or AH) }. A safety net for placing the flight points you know.
@@ -251,6 +256,8 @@ WritPath_Data = {
     [79] = { 1449, 45.2, 5.8, "AH", "Marshal's Refuge, Un'Goro Crater" },   -- Gryfe
     [80] = { 1413, 63.1, 37.2, "AH", "Ratchet, The Barrens" },   -- Bragok
     [3203] = { 2548, 59.6, 45.1, "H", "Rog'mar, Riverglades" },   -- Grakna (Forever); spot from the player 2026-11-16 (57.9, 44.8 was the innkeeper)
-    [3276] = { 2548, 60.6, 81.6, "A", "Farholde Keep, Riverglades" },   -- (Forever); spot from deanyo's flight map 2026-11-18
+    [3276] = { 2548, 60.6, 81.6, "A", "Farholde Keep, Riverglades" },
+    [3242] = { 2482, 55.1, 82.5, "AH", "Tainted Foothills, Mount Hyjal" },   -- (Forever); spot from the player's flight map 2026-12-07
+    [559] = { 2482, 68.6, 44.1, "AH", "Summit of Eternity, Mount Hyjal" },   -- (Forever); spot from the player's flight map 2026-12-07   -- (Forever); spot from deanyo's flight map 2026-11-18
   },
 }
