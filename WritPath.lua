@@ -16,6 +16,30 @@ end
 -- meter, it hands fn back unchanged, so the release build runs exactly as before.
 WritPath_Timed = WritPath_Timed or function(_, fn) return fn end
 
+-- rep a writ gives, by tier, with your bonuses (1.22.8): Diplomat, a WoW: Forever legacy talent (2% a rank, read from
+-- its text), and the human racial Diplomacy (10%). Kept for 30 s: the planner asks for it in its inner loops.
+local WRIT_REP = { Journeyman = 75, Expert = 125, Artisan = 200 }
+local DIPLOMAT, DIPLOMACY = 1225485, 20599
+local repMult, repAt = nil, -100
+function WritPath_RepBonus()
+  local now = GetTime and GetTime() or 0
+  if repMult and now - repAt < 30 then return repMult end
+  local function knows(id) return (IsPlayerSpell and IsPlayerSpell(id)) or (IsSpellKnown and IsSpellKnown(id)) or false end
+  local pct, sure = 0, true
+  if knows(DIPLOMAT) then
+    local d = WritPath_Open(C_Spell and C_Spell.GetSpellDescription, DIPLOMAT)   -- nil until the game has loaded it
+    local n = type(d) == "string" and tonumber(d:match("by (%d+)%%")) or nil
+    pct, sure = pct + (n or 10), n ~= nil   -- not loaded yet: full rank, asked again next time
+  end
+  if knows(DIPLOMACY) then pct = pct + 10 end
+  repMult, repAt = 1 + pct / 100, sure and now or -100
+  return repMult
+end
+function WritPath_RepFor(tier)
+  local r = WRIT_REP[tier]
+  return r and math.floor(r * WritPath_RepBonus()) or nil
+end
+
 -- an event's text, or nil when the game hid it as a secret (a chat line can be; comparing or matching one errors)
 function WritPath_Text(v)
   if issecretvalue and issecretvalue(v) then return nil end
@@ -163,7 +187,7 @@ WritPath_Scan = Run   -- reads the map pins of accepted writs (done by itself as
 local PREFIX = "WritPath"
 -- the version, kept here as well as in WritPath.toc: the game reads the .toc only when it starts, so after an
 -- update and a /reload the .toc's number is still the old one (the release check makes sure the two match)
-WritPath_VERSION = "1.22.7"
+WritPath_VERSION = "1.22.8"
 local MINE = WritPath_VERSION
 local function Parts(v) local t = {}; for n in tostring(v):gmatch("%d+") do t[#t + 1] = tonumber(n) end; return t end
 local function Newer(a, b)   -- is version a newer than version b?

@@ -8,7 +8,7 @@
 -- /writs plan  opens the planner (a rep target plans what to buy; no target plans just the writs you have)
 
 local DB, CUST = WritPath_Writs, WritPath_Customers
-local REP = { Journeyman = 75, Expert = 125, Artisan = 200 }
+local REP = setmetatable({}, { __index = function(_, tier) return WritPath_RepFor(tier) end })   -- with your rep bonuses
 local POUCH_GUESS = { Journeyman = 1200, Expert = 6700, Artisan = 7456 }   -- copper, until your own log has some
 local G, W_, Y = "|cFF00FF25", "|cFFFCDC00", "|cFF00BCD4"
 local function Print(msg) DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99WritPath|r " .. msg) end

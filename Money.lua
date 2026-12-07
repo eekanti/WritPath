@@ -45,7 +45,7 @@ end
 
 -- the plan you're running: what it cost when you started it (writs and items to buy; your own writs count
 -- as nothing) against the pouches from its turn-ins so far. WritPathMoney.session is set by Start route.
-local REP = { Journeyman = 75, Expert = 125, Artisan = 200 }
+local REP = setmetatable({}, { __index = function(_, tier) return WritPath_RepFor(tier) end })   -- with your rep bonuses
 local atAH = false   -- the auction house is open
 local function SessionTotals()
   local s = WritPathMoney.session
