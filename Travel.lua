@@ -1859,6 +1859,9 @@ end
 -- mage's city teleports (with a Rune of Teleportation), a druid's Teleport: Moonglade. The planner puts each on the
 -- legs where it saves the most time, as its cooldown allows.
 local HEARTH, RUNE, RECALL, MOONGLADE = 6948, 17031, 556, 18960
+-- Reagent Economy (a WoW: Forever legacy talent): class spells need no reagents, so a mage's teleports are free
+-- and need no rune. A free teleport with no cooldown is worth casting for a short saving (1.22.6)
+local REAGENT_ECONOMY, FREE_MIN = 1225503, 20
 local MAGE = { [3567] = "Orgrimmar", [3563] = "Undercity", [3566] = "Thunder Bluff",
                [3561] = "Stormwind", [3562] = "Ironforge", [3565] = "Darnassus" }
 local function ItemCount(id)
@@ -1935,7 +1938,9 @@ function T.Teleports()
                         cd = Cooldown("recall", d, 900), cast = 25 }
   end
   local runes = ItemCount(RUNE)
-  if runes > 0 then
+  local free = KnowsSpell(REAGENT_ECONOMY)
+    or (C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID and C_UnitAuras.GetPlayerAuraBySpellID(REAGENT_ECONOMY)) and true or false
+  if runes > 0 or free then
     for spell, town in pairs(MAGE) do
       -- where the spell lands, recorded the first time you cast it. Until then the town's flight point, plus a
       -- minute for the walk there: a teleport lands away from the flight master (Ironforge's in the Mystic Ward), and
@@ -1944,13 +1949,14 @@ function T.Teleports()
       local land = KnowsSpell(spell) and WritPathChar and WritPathChar.landing and WritPathChar.landing[spell]
       local p = land and T.Point(land.map, land.x, land.y) or (KnowsSpell(spell) and TownSpot(town))
       if p then list[#list + 1] = { key = "mage" .. spell, text = "Cast Teleport: " .. town, dest = p, destName = town,
-                                    ready = 0, cd = 0, cast = land and 25 or 85, rune = true, runes = runes } end
+                                    ready = 0, cd = 0, cast = land and 25 or 85, rune = not free, runes = runes,
+                                    min = free and FREE_MIN or nil } end
     end
   end
   if KnowsSpell(MOONGLADE) then
     local p = T.Point(1450, 44.1, 45.2)   -- where Teleport: Moonglade lands, by the druids' own flight masters
     if p then list[#list + 1] = { key = "moonglade", text = "Cast Teleport: Moonglade", dest = p, destName = "Moonglade",
-                                  ready = (SpellLeft(MOONGLADE)), cd = 0, cast = 20 } end
+                                  ready = (SpellLeft(MOONGLADE)), cd = 0, cast = 20, min = FREE_MIN } end
   end
   return list
 end

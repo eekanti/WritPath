@@ -285,7 +285,7 @@ local function PathSecs(start, route)
 end
 
 -- Hearthstone, Astral Recall, mage teleports, Teleport: Moonglade: each goes on the legs where it saves the most
--- (at least 3 minutes), when it's off cooldown by then, a cooldown apart, one per leg, as many as you have runes.
+-- (at least 3 minutes; a free one with no cooldown, tp.min, as little as 20 seconds: 1.22.6), when it's off cooldown by then, a cooldown apart, one per leg, as many as you have runes.
 -- (A mage teleport costs a Rune of Teleportation and the hearthstone's cooldown is long: neither is spent to
 -- save a minute or two.)
 -- Returns { [leg index] = { tp =, save = } } and the seconds saved.
@@ -294,11 +294,11 @@ local TELE_MIN = 180
 local function AssignTeleports(legs, list, via)
   local cands = {}
   for i, L in ipairs(legs) do
-    if L.secs > TELE_MIN then
-      for k, tp in ipairs(list) do
+    for k, tp in ipairs(list) do
+      if L.secs > (tp.min or TELE_MIN) then
         local v = via(k, i)
         local save = v and (L.secs - v) or 0
-        if save >= TELE_MIN then cands[#cands + 1] = { i = i, tp = tp, save = save } end
+        if save >= (tp.min or TELE_MIN) then cands[#cands + 1] = { i = i, tp = tp, save = save } end
       end
     end
   end
