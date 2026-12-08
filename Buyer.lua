@@ -173,7 +173,9 @@ local function Build()
       local pk = seen[it.id]
       GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
       GameTooltip:SetText(ItemName(it.id) or it.name or "?")
-      if pk then
+      if pk and pk.est then
+        GameTooltip:AddLine(("From %s each (the cheapest listed). Looked up when you get to it."):format(Coins(pk.unit)), 1, 1, 1, true)
+      elseif pk then
         GameTooltip:AddLine(("Cheapest for the %d you need: %s (%d %s, %s each)"):format(Need(it), Coins(pk.total), pk.qty, pk.qty == 1 and "listing" or "units", Coins(pk.unit)), 1, 1, 1, true)
         if pk.stack then
           GameTooltip:AddLine(("Cheapest per unit: %s each, but only as a stack of %d (%s for the stack)."):format(Coins(pk.stack.unit), pk.stack.qty, Coins(pk.stack.total)), 1, 0.82, 0, true)
@@ -370,6 +372,44 @@ local FRESH, LOOKAHEAD = 45, 200        -- seconds an advance lookup stays good;
 
 local function Entry(id) for _, it in ipairs(List()) do if it.id == id and Need(it) > 0 and not it.skipped then return it end end end
 
+-- 1.22.10: the list is priced by one browse of every item's key (SearchForItemKeys, as PriceFloor does), not a search
+-- per item. Those searches, up to 200 of them, kept the auction house busy when the list opened, so a Buy click for an
+-- auction waited or didn't go through. A browse shows each item's cheapest price but not how many, so a row is an
+-- estimate until you get to it; the item on the button is still searched for its auctions. An item with no line (a
+-- random-suffix one lists under its suffixes) is searched when you get to it. Two browses unanswered: one search per
+-- item again, for the visit.
+local Decide, PlanAhead
+local keyB = { want = false, out = nil, miss = 0, dead = false, ids = {} }
+function keyB.On() return MODERN and C_AuctionHouse.SearchForItemKeys ~= nil and not keyB.dead end
+function keyB.Send()
+  local keys, ids = {}, {}
+  for _, it in ipairs(List()) do
+    if not it.skipped and Need(it) > 0 and seen[it.id] == nil and not ids[it.id] then
+      ids[it.id] = true; keys[#keys + 1] = C_AuctionHouse.MakeItemKey(it.id)
+    end
+  end
+  keyB.want = false
+  if #keys == 0 then return end
+  keyB.out, keyB.ids = GetTime(), ids
+  C_AuctionHouse.SearchForItemKeys(keys, { { sortOrder = 0, reverseSort = false } })
+end
+function keyB.Answer()
+  keyB.out, keyB.miss = nil, 0
+  for _, r in ipairs(C_AuctionHouse.GetBrowseResults() or {}) do
+    local id = r.itemKey and r.itemKey.itemID
+    local it = id and keyB.ids[id] and seen[id] == nil and Entry(id)
+    if it and (r.minPrice or 0) > 0 and (r.totalQuantity or 0) > 0 and not (r.containsOwnerItem or r.containsAccountItem) then
+      local n = Need(it)
+      seen[id] = { est = true, unit = r.minPrice, qty = n, total = r.minPrice * n }
+    end
+  end
+  Render()
+end
+function keyB.Lost()
+  keyB.out, keyB.miss = nil, keyB.miss + 1
+  if keyB.miss >= 2 then keyB.dead = true; PlanAhead() else keyB.want = true end
+end
+
 -- The game ignores a search for an item whose data it hasn't loaded yet (after a login or /reload, most of them), so
 -- every item on the list is loaded first and searched as soon as it's in (1.20.7). One that never loads is searched
 -- anyway after LOAD_WAIT seconds: what you need is always looked up.
@@ -391,7 +431,6 @@ local function Loaded(id)
   return HasData(id) or GetTime() - loadAsked[id] > LOAD_WAIT
 end
 
-local Decide, PlanAhead
 function Search(target)
   holdUntil = 0
   if browseFor and browseFor ~= aheadWaiting then variants[browseFor], browseFor = nil, nil end   -- left half way: start over next time
@@ -413,7 +452,7 @@ WritPath_BuyerRefresh = function() if panel and panel:IsShown() then Search() en
 -- the next few items without an answer yet
 function PlanAhead()
   ahead = {}
-  if not MODERN then return end
+  if not MODERN or keyB.On() then return end   -- (priced by one browse instead, 1.22.10)
   -- everything on the list not looked up yet (so the list's total fills in), the items after this one first
   local after, before, started = {}, {}, false
   for _, it in ipairs(List()) do
@@ -709,6 +748,7 @@ function WritPath_BuyerOpen(newList)
   for _, it in ipairs(List()) do it.skipped = nil end
   cache, ahead, aheadWaiting, seen, scrollOff = {}, {}, nil, {}, 0
   variants, browseFor = {}, nil
+  keyB.want, keyB.out, keyB.miss, keyB.dead = true, nil, 0, false
   loadAsked, retried, holdUntil = {}, {}, 0
   for _, it in ipairs(List()) do if Need(it) > 0 then LoadItem(it.id) end end
   if not newList then boughtThisVisit = false end
@@ -725,6 +765,7 @@ ev:SetScript("OnEvent", WritPath_Timed("buyer events", function(_, event, a1, a2
   elseif event == "AUCTION_HOUSE_CLOSED" then
     ahOpen = false
     queued, waiting, aheadWaiting, ahead = false, false, nil, {}
+    keyB.want, keyB.out = false, nil
     if boughtThisVisit and WritPath_RunBought then WritPath_RunBought() end
     if panel then panel:Hide() end
     -- done buying: if what you got isn't what was planned, the route is rebuilt from what you have. Left with
@@ -753,6 +794,7 @@ ev:SetScript("OnEvent", WritPath_Timed("buyer events", function(_, event, a1, a2
     -- a lookup the game threw away: ask again rather than wait for an answer that never comes
     if waiting then queued, waiting = true, false end
     if aheadWaiting then table.insert(ahead, 1, aheadWaiting); aheadWaiting = nil end
+    if keyB.out then keyB.out, keyB.want = nil, true end
   elseif event == "CHAT_MSG_SYSTEM" and MODERN and WritPath_Text(a1) and a1:match(WON) then
     -- "You won an auction for X": the game's own word that a buyout went through, when the purchase event is missed
     local name = a1:match(WON)
@@ -786,7 +828,9 @@ ev:SetScript("OnEvent", WritPath_Timed("buyer events", function(_, event, a1, a2
       if ours and not variants[id] and (C_AuctionHouse.GetNumItemSearchResults(a1) or 0) == 0 and C_AuctionHouse.SendBrowseQuery then
         -- nothing under the plain item: it may come with random suffixes. Browse by name for them.
         local name = ItemName(id)
-        if not name then   -- no name yet (an empty one would browse the whole auction house): again in a moment
+        -- no name yet (an empty one would browse the whole auction house), or the list's browse is still out (its
+        -- answer would be taken for this one's): again in a moment
+        if not name or keyB.out then
           if waiting and state.it.id == id then queued, waiting, holdUntil = true, false, GetTime() + 1.5
           else aheadWaiting = nil end   -- looked up when you get to it
           return
@@ -799,6 +843,12 @@ ev:SetScript("OnEvent", WritPath_Timed("buyer events", function(_, event, a1, a2
       Answer(id, function(it) return ChooseItem(it, a1) end)
     end
   elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
+    if keyB.out and not browseFor then   -- the list's browse: each item's cheapest price
+      if C_AuctionHouse.HasFullBrowseResults and not C_AuctionHouse.HasFullBrowseResults() then
+        C_AuctionHouse.RequestMoreBrowseResults(); return
+      end
+      keyB.Answer(); return
+    end
     -- the suffixes of a random-enchant item: search the cheapest one (its results answer for the item)
     local id = browseFor
     if not (id and variants[id] == "browsing") then return end
@@ -878,6 +928,7 @@ end))
 ev:SetScript("OnUpdate", WritPath_Timed("buyer update", function()
   if nameDirty then nameDirty = false; if panel and panel:IsShown() then Render() end end
   if state.busy and Ready() then state.busy = nil; Render() end   -- an auction can be bid on again: say so
+  if keyB.out and GetTime() - keyB.out > 3 then keyB.Lost() end   -- the list's browse went unanswered
   if state.sendBuy and state.it and state.pick and state.pick.kind ~= "item" then
     if Ready() then SendBuy() end
   elseif queued and state.it and GetTime() >= holdUntil and Ready() and Loaded(state.it.id) then
@@ -887,6 +938,9 @@ ev:SetScript("OnUpdate", WritPath_Timed("buyer update", function()
     queued, waiting = true, false   -- no answer: the lookup was lost, ask again (the others first, if any wait)
     if browseFor == state.it.id then variants[browseFor], browseFor = nil, nil end
     if #ahead > 0 then holdUntil = GetTime() + 1 end
+  elseif keyB.want and keyB.On() and not waiting and not browseFor and not keyB.out and not state.hold and not Aiming()
+         and state.phase ~= "buying" and state.phase ~= "quote" and state.phase ~= "confirm" and Ready() then
+    keyB.Send()
   elseif MODERN and not waiting and not aheadWaiting and #ahead > 0 and not state.hold and not Aiming()
          and state.phase ~= "buying" and state.phase ~= "quote" and state.phase ~= "confirm" and Ready() then
     for i, id in ipairs(ahead) do   -- the first one that's loaded
@@ -906,5 +960,5 @@ ev:SetScript("OnUpdate", WritPath_Timed("buyer update", function()
   end
 end))
 
-WritPath_BuyerInternals = { State = state, Click = Click, AltClick = AltClick, Search = Search, Cache = function() return cache end,
+WritPath_BuyerInternals = { State = state, Click = Click, AltClick = AltClick, Search = Search, Cache = function() return cache end, Seen = function() return seen end,
                             Button = function() return mainBtn end }
