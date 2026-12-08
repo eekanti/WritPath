@@ -364,7 +364,7 @@ local aheadWaiting = nil               -- the advance lookup awaiting its answer
 local askedAt, aheadAt = 0, 0          -- when each lookup went out
 -- Random-enchant items ("Wild Leather Helmet of the Owl") are listed under a key per suffix, so a search for the
 -- plain item finds nothing. Then the auction house is browsed by name, and the cheapest suffix is searched.
-local variants = {}                    -- [item id] = "browsing" while looking for its suffixes, "done" after
+local variants = {}                    -- [item id] = "browsing" while looking for its suffixes, "done" until its answer
 local browseFor = nil                  -- the item id the current browse is for
 local FRESH, LOOKAHEAD = 45, 200        -- seconds an advance lookup stays good; how many items ahead (all of them)
 
@@ -795,6 +795,7 @@ ev:SetScript("OnEvent", WritPath_Timed("buyer events", function(_, event, a1, a2
         C_AuctionHouse.SendBrowseQuery({ searchString = name, sorts = {}, filters = {}, itemClassFilters = {} })
         return
       end
+      if ours and variants[id] == "done" then variants[id] = nil end   -- the suffix's answer: the next look browses again
       Answer(id, function(it) return ChooseItem(it, a1) end)
     end
   elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
@@ -813,6 +814,7 @@ ev:SetScript("OnEvent", WritPath_Timed("buyer events", function(_, event, a1, a2
     if best then
       C_AuctionHouse.SendSearchQuery(best.itemKey, { sortOrder = 0, reverseSort = false }, true)
     else
+      variants[id] = nil
       Answer(id, function() return false end)
     end
   elseif event == "AUCTION_ITEM_LIST_UPDATE" then
