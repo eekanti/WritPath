@@ -93,6 +93,12 @@ function M.Read()
     Print("|cFFFF5555Expires from your mailbox within a day:|r " .. table.concat(l, ", ") .. ".")
   end
 end
+-- mails the mailbox has but isn't showing: it shows the newest 50 (1.23.7)
+local function Hidden()
+  local m = WritPathChar and WritPathChar.mail
+  return m and (m.total or 0) > (m.loaded or 0) and m.total - m.loaded or nil
+end
+M.Hidden = Hidden
 -- how many of an item were in the mailbox when you last had it open (not since expired)
 local counted = { by = {} }   -- added up once a minute, and after each read (the planner asks for every writ)
 function WritPath_MailCount(id)
@@ -387,7 +393,9 @@ local function Step()
     local n = job.taken
     if #waits > 0 then
       local l = {}; for _, w in ipairs(waits) do l[#l + 1] = w.e.name end
-      Stop(("Collected %d. Not all in the mailbox yet: %s."):format(n, table.concat(l, ", ")))
+      Stop(Hidden() and ("Collected %d. Not loaded yet: %s. The mailbox shows only the newest 50 mails (%d more are"
+        .. " waiting): take other mail, then close and reopen it."):format(n, table.concat(l, ", "), Hidden())
+        or ("Collected %d. Not all in the mailbox yet: %s."):format(n, table.concat(l, ", ")))
     else Stop() end
     return
   end
@@ -427,7 +435,7 @@ local function Build()
     end
     for _, t in ipairs(waits) do GameTooltip:AddDoubleLine(t.e.name, "not all in the mailbox yet", 0.6, 0.6, 0.6, 1, 0.5, 0.2) end
     local m = WritPathChar and WritPathChar.mail
-    if m and m.total > m.loaded then GameTooltip:AddLine(("%d more mails aren't loaded yet: they come in as you empty some."):format(m.total - m.loaded), 1, 0.82, 0, true) end
+    if m and m.total > m.loaded then GameTooltip:AddLine(("The mailbox shows only the newest 50 mails: %d more aren't loaded yet. They come in as you empty some (close and reopen the mailbox)."):format(m.total - m.loaded), 1, 0.82, 0, true) end
     GameTooltip:AddLine("Takes only these, one at a time. Cash on delivery mail, money and everything else stay.", 0.7, 0.7, 0.7, true)
     GameTooltip:Show()
   end)
@@ -447,7 +455,7 @@ function Update()
   for _, t in ipairs(todo) do for _, x in ipairs(t.takes) do items = items + x[2] end end
   btn:SetText(job and "Collecting... (click to stop)"
     or #todo > 0 and ("WritPath: collect %d writ%s (%d items)"):format(#todo, #todo == 1 and "" or "s", items)
-    or ("WritPath: %d writ%s not in the mail yet"):format(#waits, #waits == 1 and "" or "s"))
+    or (Hidden() and ("WritPath: %d writ%s not loaded (mailbox shows 50)") or ("WritPath: %d writ%s not in the mail yet")):format(#waits, #waits == 1 and "" or "s"))
   btn:Show()
 end
 M.Update = Update

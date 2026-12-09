@@ -1747,8 +1747,10 @@ local function BuyList(plan)
     if not p.have then Add(p.id, 1, ItemName(p.id) or ("Craftsman's Writ: " .. p.w.name)) end
     Add(p.w.req, p.w.n or 1, ItemName(p.w.req))
   end
+  -- (1.23.7) bought last stop first: the mailbox shows only the newest 50 mails, so what the first stops need is
+  -- bought last and is on top. (An item for several stops is placed where it's first needed.)
   local list = {}
-  for _, e in ipairs(order) do if Count(e.id) < e.total then list[#list + 1] = e end end
+  for k = #order, 1, -1 do local e = order[k]; if Count(e.id) < e.total then list[#list + 1] = e end end
   return list
 end
 
