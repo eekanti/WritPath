@@ -1150,7 +1150,18 @@ local function Steps(plan)
     items[#items + 1] = { p.w.req, p.w.n or 1, p.w.q }
   end
   local first = { "{buy} At the auction house buy:" }
-  for _, l in ipairs(buy) do first[#first + 1] = l end
+  if #buy > 8 then
+    -- (1.23.3) a long list is the shopping list's job: a 100-writ plan made the guide step 200 lines long
+    local nw, ni = 0, 0
+    for _, p in ipairs(plan.route) do
+      if not p.have then nw = nw + 1 end
+      if p.need > 0 then ni = ni + 1 end
+    end
+    first = { ("{buy} At the auction house buy %s%d writ%s and %d item%s|r"):format(Y, nw, nw == 1 and "" or "s", ni, ni == 1 and "" or "s"),
+              GREY_ .. "The WritPath shopping list opens there and goes through them one by one|r" }
+  else
+    for _, l in ipairs(buy) do first[#first + 1] = l end
+  end
   first[#first + 1] = GREY_ .. "Each writ is opened for you when its customer is next|r"
   if #buy == 0 then first = { "{buy} You have every writ and item" } end
   if ml then first[#first + 1] = GREY_ .. "Leave it all in the mailbox: the guide says what to take, and when.|r" end

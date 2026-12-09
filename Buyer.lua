@@ -378,13 +378,16 @@ local function Entry(id) for _, it in ipairs(List()) do if it.id == id and Need(
 -- estimate until you get to it; the item on the button is still searched for its auctions. An item with no line (a
 -- random-suffix one lists under its suffixes) is searched when you get to it. Two browses unanswered: one search per
 -- item again, for the visit.
+-- 1.23.3: in batches of KEYS_PER, one after another. One browse of every item (200+ keys for a 22k-rep plan of 100+
+-- writs) got the player disconnected when the auction house opened; PriceFloor's browses, which work, carry ~12.
 local Decide, PlanAhead
-local keyB = { want = false, out = nil, miss = 0, dead = false, ids = {} }
+local keyB = { want = false, out = nil, miss = 0, dead = false, ids = {}, asked = {}, PER = 20 }
 function keyB.On() return MODERN and C_AuctionHouse.SearchForItemKeys ~= nil and not keyB.dead end
 function keyB.Send()
   local keys, ids = {}, {}
   for _, it in ipairs(List()) do
-    if not it.skipped and Need(it) > 0 and seen[it.id] == nil and not ids[it.id] then
+    if not it.skipped and Need(it) > 0 and seen[it.id] == nil and not ids[it.id] and not keyB.asked[it.id]
+       and #keys < keyB.PER then
       ids[it.id] = true; keys[#keys + 1] = C_AuctionHouse.MakeItemKey(it.id)
     end
   end
@@ -395,6 +398,8 @@ function keyB.Send()
 end
 function keyB.Answer()
   keyB.out, keyB.miss = nil, 0
+  for id in pairs(keyB.ids) do keyB.asked[id] = true end   -- (one with no line isn't asked again)
+  keyB.want = true                                         -- the next batch, if any is left
   for _, r in ipairs(C_AuctionHouse.GetBrowseResults() or {}) do
     local id = r.itemKey and r.itemKey.itemID
     local it = id and keyB.ids[id] and seen[id] == nil and Entry(id)
@@ -748,7 +753,7 @@ function WritPath_BuyerOpen(newList)
   for _, it in ipairs(List()) do it.skipped = nil end
   cache, ahead, aheadWaiting, seen, scrollOff = {}, {}, nil, {}, 0
   variants, browseFor = {}, nil
-  keyB.want, keyB.out, keyB.miss, keyB.dead = true, nil, 0, false
+  keyB.want, keyB.out, keyB.miss, keyB.dead, keyB.asked = true, nil, 0, false, {}
   loadAsked, retried, holdUntil = {}, {}, 0
   for _, it in ipairs(List()) do if Need(it) > 0 then LoadItem(it.id) end end
   if not newList then boughtThisVisit = false end
