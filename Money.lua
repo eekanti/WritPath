@@ -16,6 +16,9 @@ local WRITS = {
   [94256] = { "Frost Protection Potion", "Expert", 7700 },   -- scan 2026-11-14 18:23
 }
 local POUCHES = { [284584] = "Journeyman", [284585] = "Expert", [284586] = "Artisan" }
+-- (1.23.9) the most a pouch pays (the one-time patch: up to 1g / 2g 50s / 6g). More gold than that within seconds
+-- of a pouch is something else (an auction sale taken from the mail, say), not its payout.
+WritPath_POUCH_MAX = { Journeyman = 10000, Expert = 25000, Artisan = 60000 }
 
 local function Print(msg) DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99WritPath|r " .. msg) end
 
@@ -101,6 +104,12 @@ end
 
 local function Update()
   local got, cost, net, unpaid, planned, rem = SessionTotals()
+  -- (1.23.9) a pouch that isn't in your bags isn't waiting to be opened, whatever the log matched
+  if unpaid and unpaid > 0 then
+    local inBags = 0
+    for id in pairs(POUCHES) do inBags = inBags + Count(id) end
+    unpaid = math.min(unpaid, inBags)
+  end
   if not got then
     ftext:SetText("|cFFAAAAAANo plan running. Start one from the planner to track its cost and pouches here.|r")
   else
@@ -151,7 +160,9 @@ end
 
 ---------------------------------------------------------------- matching pouches to money
 local lastMoney, counts = 0, {}
-local pouch, gain          -- { tier, t } and { amount, t }, waiting to be paired
+-- (1.23.9) queues: several pouches opened in a row each get their own payout (one waiting pouch and one waiting gain
+-- lost all but the last, and those hand-ins showed as "not opened" for good)
+local pouchQ, gainQ = {}, {}   -- { tier, t } and { amount, t }, waiting to be paired, oldest first
 
 local function Record(tier, amount)
   local entry
@@ -171,14 +182,20 @@ end
 
 local function TryMatch()
   local now = GetTime()
-  if pouch and now - pouch.t > 10 then pouch = nil end
-  if gain and now - gain.t > 10 then gain = nil end
-  if not (pouch and gain) then return end
-  -- money right after the pouch left the bags, or just before (the two events can come in either order)
-  if (gain.t >= pouch.t and gain.t - pouch.t <= 10) or (pouch.t > gain.t and pouch.t - gain.t <= 2) then
-    Record(pouch.tier, gain.amount); pouch, gain = nil, nil
+  while pouchQ[1] and now - pouchQ[1].t > 10 do table.remove(pouchQ, 1) end
+  while gainQ[1] and now - gainQ[1].t > 10 do table.remove(gainQ, 1) end
+  while pouchQ[1] and gainQ[1] do
+    local pouch, gain = pouchQ[1], gainQ[1]
+    -- money right after the pouch left the bags, or just before (the two events can come in either order)
+    if gain.amount > (WritPath_POUCH_MAX[pouch.tier] or math.huge) then table.remove(gainQ, 1)   -- too much: not a pouch
+    elseif (gain.t >= pouch.t and gain.t - pouch.t <= 10) or (pouch.t > gain.t and pouch.t - gain.t <= 2) then
+      table.remove(pouchQ, 1); table.remove(gainQ, 1)
+      Record(pouch.tier, gain.amount)
+    elseif gain.t < pouch.t then table.remove(gainQ, 1)   -- money from something else, before the pouch
+    else table.remove(pouchQ, 1) end
   end
 end
+WritPath_MoneyInternals = { TryMatch = TryMatch, Pouches = pouchQ, Gains = gainQ }   -- for tests
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
@@ -211,6 +228,13 @@ ev:SetScript("OnEvent", WritPath_Timed("money events", function(_, event, a1, _,
     -- 1.23.0: writs went one-time and their pouches pay more; the planner's pouch estimate counts only pouches from
     -- writs handed in from the first login with this version on
     WritPathMoney.oneTimeSince = WritPathMoney.oneTimeSince or time()
+    -- (1.23.9) payouts logged before the cap that are more than a pouch pays: other gold, matched by mistake
+    local cleared = 0
+    for _, e in ipairs(WritPathMoney.log) do
+      local max = WritPath_POUCH_MAX[e.tier]
+      if e.paid and max and e.paid > max then e.notPouch, e.paid = e.paid, nil; cleared = cleared + 1 end
+    end
+    if cleared > 0 then Print(("Cleared %d pouch payout%s that %s more than a pouch pays (other gold taken at the same moment)."):format(cleared, cleared == 1 and "" or "s", cleared == 1 and "was" or "were")) end
     lastMoney = GetMoney()
     for id in pairs(POUCHES) do counts[id] = Count(id) end
     Update()
@@ -236,14 +260,14 @@ ev:SetScript("OnEvent", WritPath_Timed("money events", function(_, event, a1, _,
   elseif event == "BAG_UPDATE_DELAYED" then
     for id, tier in pairs(POUCHES) do
       local c = Count(id)
-      if c < (counts[id] or 0) then pouch = { tier = tier, t = GetTime() } end
+      for _ = 1, (counts[id] or 0) - c do pouchQ[#pouchQ + 1] = { tier = tier, t = GetTime() } end
       counts[id] = c
     end
     TryMatch()
 
   elseif event == "PLAYER_MONEY" then
     local m = GetMoney()
-    if m > lastMoney then gain = { amount = m - lastMoney, t = GetTime() } end
+    if m > lastMoney then gainQ[#gainQ + 1] = { amount = m - lastMoney, t = GetTime() } end
     lastMoney = m
     TryMatch()
   end

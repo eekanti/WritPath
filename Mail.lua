@@ -49,6 +49,11 @@ local function Pouches()
   return n
 end
 local function OpenPouches(n) return n == 1 and "Open your Coin Pouch" or ("Open your %d Coin Pouches"):format(n) end
+-- the mailbox step's pouch line, from your bags now (nil when there are none)
+function M.PouchLine()
+  local n = Pouches()
+  return n > 0 and ("{item} |cFFFCDC00" .. OpenPouches(n) .. "|r first, for the bag space.") or nil
+end
 
 ---------------------------------------------------------------- what's in the mail
 local relevant
@@ -301,8 +306,7 @@ function M.StepDone(list) return #(M.Missing(list)) == 0 end
 function M.Lines(r)
   local G = "|cFF00FF25"
   local lines = { ("{mail} At the mailbox in %s%s|r take:"):format(G, (r.m.name or "town")) }
-  local pouches = Pouches()
-  if pouches > 0 then lines[#lines + 1] = "{item} |cFFFCDC00" .. OpenPouches(pouches) .. "|r first, for the bag space." end
+  lines[#lines + 1] = "{pouch}"   -- (1.23.9) filled in as the guide draws: gone once your pouches are open
   for _, t in ipairs((M.Missing(r.list))) do
     local what = {}
     for _, x in ipairs(t.takes) do what[#what + 1] = x[1] == t.e.id and "writ" or (Name(x[1]) .. (x[2] > 1 and (" x" .. x[2]) or "")) end

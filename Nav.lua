@@ -822,7 +822,12 @@ function Refresh(announce)
                 "|cFFAAAAAAThe WritPath shopping list opens there and goes through them one by one|r" }
         for _, l in ipairs(rest) do src[#src + 1] = l end
       end
-      for _, l in ipairs(src) do t[#t + 1] = Icons(l) end
+      for _, l in ipairs(src) do
+        if l == "{pouch}" then   -- (1.23.9) a mailbox step's pouch line, from your bags as it is now
+          local p = WritPath_Mail and WritPath_Mail.PouchLine and WritPath_Mail.PouchLine()
+          if p then t[#t + 1] = Icons(p) end
+        else t[#t + 1] = Icons(l) end
+      end
       row.text:SetText(table.concat(t, "\n"))
       row.text:SetAlpha(i == cur and 1 or (i < cur and 0.45 or 0.7))
       row.check:SetNormalTexture(WritPathNav.manual[i] and TEX.checked or TEX.box)

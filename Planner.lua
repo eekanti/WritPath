@@ -259,7 +259,7 @@ local function PouchAverage(tier)
   local sum, n = 0, 0
   local since = WritPathMoney and WritPathMoney.oneTimeSince or 0   -- pouches from before writs went one-time paid less
   for _, e in ipairs(WritPathMoney and WritPathMoney.log or {}) do
-    if e.tier == tier and e.paid and (e.t or 0) >= since then sum, n = sum + e.paid, n + 1 end
+    if e.tier == tier and e.paid and (e.t or 0) >= since and e.paid <= ((WritPath_POUCH_MAX or {})[tier] or math.huge) then sum, n = sum + e.paid, n + 1 end
   end
   return n > 0 and sum / n or POUCH_GUESS[tier]
 end
