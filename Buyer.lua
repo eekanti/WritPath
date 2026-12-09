@@ -483,7 +483,7 @@ end
 -- the mouse is on a Buy button for an auction (a bid needs the click itself): no lookups ahead now, so the
 -- click finds the auction house free (1.22.5)
 local function Aiming()
-  return state.phase == "ready" and state.pick and state.pick.kind == "item" and mainBtn and mainBtn:IsShown()
+  return state.phase == "ready" and state.pick and (state.pick.kind == "item" or state.pick.kind == "commodity") and mainBtn and mainBtn:IsShown()
      and mainBtn.IsMouseOver and mainBtn:IsMouseOver() == true
 end
 local function SendQuery(id)
@@ -638,9 +638,9 @@ local function NoteSeen(it, pick)
 end
 
 -- the game takes one auction house message at a time and drops one sent while it's busy (a lookup ahead still
--- out), so a purchase waits its turn: SendBuy runs when the auction house is ready (OnUpdate)
--- PlaceBid needs your click (the game blocks it from OnUpdate or a timer), so an auction is bid on only from the
--- click itself: when the auction house is busy then, the button asks for another click once it's free
+-- out). PlaceBid and StartCommoditiesPurchase both need your click (the game blocks them from OnUpdate or a timer:
+-- 1.23.6, a stack's purchase sent once the auction house was free was blocked), so a purchase goes out only from
+-- the click itself: when the auction house is busy then, the button asks for another click once it's free
 local function SendBuy()
   local p = state.pick
   state.sendBuy, state.since, state.busy, state.hold = false, GetTime(), nil, nil
@@ -657,14 +657,11 @@ local function Buy()
   state.since = GetTime()
   NoteSeen(state.it, p)
   if p.kind == "item" or p.kind == "commodity" then
+    -- click again when it's free; no lookups ahead until then, or one goes out the moment it's free (1.22.4)
+    if not Ready() then state.phase, state.busy, state.hold = "ready", true, true; Render(); return end
     state.phase = p.kind == "item" and "buying" or "quote"
-    if p.kind == "item" then
-      -- click again when it's free; no lookups ahead until then, or one goes out the moment it's free (1.22.4)
-      if not Ready() then state.phase, state.busy, state.hold = "ready", true, true; Render(); return end
-      state.paid = p.total
-    end
-    state.sendBuy = true
-    if Ready() then SendBuy() end
+    if p.kind == "item" then state.paid = p.total end
+    SendBuy()
   else
     local info = { GetAuctionItemInfo("list", p.index) }   -- still the same auction as shown?
     if not (info[17] == p.itemId and (info[3] or 1) == p.qty and (info[10] or 0) == p.total) then Search(); return end
@@ -933,9 +930,7 @@ ev:SetScript("OnUpdate", WritPath_Timed("buyer update", function()
   if nameDirty then nameDirty = false; if panel and panel:IsShown() then Render() end end
   if state.busy and Ready() then state.busy = nil; Render() end   -- an auction can be bid on again: say so
   if keyB.out and GetTime() - keyB.out > 3 then keyB.Lost() end   -- the list's browse went unanswered
-  if state.sendBuy and state.it and state.pick and state.pick.kind ~= "item" then
-    if Ready() then SendBuy() end
-  elseif queued and state.it and GetTime() >= holdUntil and Ready() and Loaded(state.it.id) then
+  if queued and state.it and GetTime() >= holdUntil and Ready() and Loaded(state.it.id) then
     queued, waiting, askedAt = false, true, GetTime()
     SendQuery(state.it.id)
   elseif waiting and state.phase == "searching" and GetTime() - askedAt > (browseFor == state.it.id and 20 or 6) then
