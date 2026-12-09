@@ -390,6 +390,7 @@ function S.Start()
   end
   busy, got, startedAt = true, false, GetTime()
   phase = { kind = "wait" }
+  S.resent = false
   Render()
   ev:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE"); ev:RegisterEvent("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED")
   S.Replicate()
@@ -447,8 +448,12 @@ ev:SetScript("OnEvent", WritPath_Timed("scanner events", function(_, event, a1)
   if event == "REPLICATE_ITEM_LIST_UPDATE" then
     if busy and not got then got = true; ev:UnregisterEvent("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED"); Process() end
   elseif event == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" then
-    -- a message thrown away while the full read waits for its answer: it may have been the read, so ask again
-    if busy and not got and phase.kind == "wait" then C_Timer.After(0.25, function() S.Replicate() end) end
+    -- a message thrown away while the full read waits for its answer: it may have been the read, so ask again, once
+    -- (1.23.2: any drop asked again, and on a lagging server the shopping list's own retries kept dropping)
+    if busy and not got and phase.kind == "wait" and not S.resent then
+      S.resent = true
+      C_Timer.After(0.25, function() S.Replicate() end)
+    end
   elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
     if busy and phase.kind == "browse" then
       sFound, sCount = {}, 0   -- a fresh batch: the results so far, from the start
