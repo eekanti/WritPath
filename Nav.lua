@@ -808,8 +808,21 @@ function Refresh(announce)
       row:Show()
       row:SetBackdropColor(unpack(i == cur and THEME.current or THEME.step))
       row.num:SetText(i)
-      local t = {}
-      for _, l in ipairs(s.lines) do t[#t + 1] = Icons(l) end
+      local t, src = {}, s.lines
+      if #src > 10 and src[1]:find("^{buy} At the auction house buy:") then
+        -- (1.23.4) a long buy list, from a route planned before 1.23.3: how many, not each one (the shopping list
+        -- at the auction house has them)
+        local nw, ni, rest = 0, 0, {}
+        for k = 2, #src do
+          if src[k]:find("Craftsman's Writ:", 1, true) then nw = nw + 1
+          elseif src[k]:find("^{buy}") then ni = ni + 1
+          else rest[#rest + 1] = src[k] end
+        end
+        src = { ("{buy} At the auction house buy |cFFFFD100%d writ%s and %d item%s|r"):format(nw, nw == 1 and "" or "s", ni, ni == 1 and "" or "s"),
+                "|cFFAAAAAAThe WritPath shopping list opens there and goes through them one by one|r" }
+        for _, l in ipairs(rest) do src[#src + 1] = l end
+      end
+      for _, l in ipairs(src) do t[#t + 1] = Icons(l) end
       row.text:SetText(table.concat(t, "\n"))
       row.text:SetAlpha(i == cur and 1 or (i < cur and 0.45 or 0.7))
       row.check:SetNormalTexture(WritPathNav.manual[i] and TEX.checked or TEX.box)
