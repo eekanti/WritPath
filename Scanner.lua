@@ -389,15 +389,35 @@ function S.Start()
     return
   end
   busy, got, startedAt = true, false, GetTime()
-  WritPathPrices = WritPathPrices or {}
-  WritPathPrices.replicateAt = time()
   phase = { kind = "wait" }
   Render()
-  ev:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
-  C_AuctionHouse.ReplicateItems()
+  ev:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE"); ev:RegisterEvent("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED")
+  S.Replicate()
+  local asked = startedAt
   C_Timer.After(90, function()
-    if busy and not got then Fail("The auction house didn't answer the scan. Try again in 15 minutes.") end
+    -- (1.23.1) no answer: another addon may have had the full read in the last 15 minutes. The summary scan instead
+    -- of nothing.
+    if busy and not got and startedAt == asked then
+      busy = false
+      ev:UnregisterEvent("REPLICATE_ITEM_LIST_UPDATE"); ev:UnregisterEvent("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED")
+      Print("The auction house didn't answer the detailed scan (another addon may have had it in the last 15 minutes): running a summary scan instead.")
+      StartSummary()
+    end
   end)
+end
+-- (1.23.1) the full read goes out once the auction house is free: one sent while a search is still out (the
+-- shopping list looks things up as the auction house opens) can be dropped, and then never answered
+function S.Replicate(tries)
+  if not (busy and not got and phase.kind == "wait") then return end
+  tries = tries or 0
+  local AH = C_AuctionHouse
+  if AH.IsThrottledMessageSystemReady and not AH.IsThrottledMessageSystemReady() and tries < 40 then
+    C_Timer.After(0.25, function() S.Replicate(tries + 1) end)
+    return
+  end
+  WritPathPrices = WritPathPrices or {}
+  WritPathPrices.replicateAt = time()
+  AH.ReplicateItems()
 end
 
 ev:RegisterEvent("AUCTION_HOUSE_SHOW")
@@ -425,7 +445,10 @@ end
 
 ev:SetScript("OnEvent", WritPath_Timed("scanner events", function(_, event, a1)
   if event == "REPLICATE_ITEM_LIST_UPDATE" then
-    if busy and not got then got = true; Process() end
+    if busy and not got then got = true; ev:UnregisterEvent("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED"); Process() end
+  elseif event == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" then
+    -- a message thrown away while the full read waits for its answer: it may have been the read, so ask again
+    if busy and not got and phase.kind == "wait" then C_Timer.After(0.25, function() S.Replicate() end) end
   elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
     if busy and phase.kind == "browse" then
       sFound, sCount = {}, 0   -- a fresh batch: the results so far, from the start
