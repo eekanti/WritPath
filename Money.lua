@@ -208,6 +208,9 @@ ev:SetScript("OnEvent", WritPath_Timed("money events", function(_, event, a1, _,
                                           turnedIn = true, paid = m[2], t = time() })
       end
     end
+    -- 1.23.0: writs went one-time and their pouches pay more; the planner's pouch estimate counts only pouches from
+    -- writs handed in from the first login with this version on
+    WritPathMoney.oneTimeSince = WritPathMoney.oneTimeSince or time()
     lastMoney = GetMoney()
     for id in pairs(POUCHES) do counts[id] = Count(id) end
     Update()

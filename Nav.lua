@@ -1153,6 +1153,7 @@ SlashCmdList.WRITPATH = function(msg)
     Print(("Version |cFF00FF25%s|r. Commands (the buttons on the guide window and the minimap button do the rest):"):format(WritPath_VERSION or "?"))
     Print("  |cFFFFD100/writs|r  show or hide the guide")
     Print("  |cFFFFD100/writs plan|r  open the planner (writs for a rep target, or Merchant's Favor)")
+    Print("  |cFFFFD100/writs done|r  how many writs you've handed in (each goes once) and the ones still to do")
     Print("  |cFFFFD100/writs runs|r  your last runs: the planner's time estimate against your real time")
     Print("  |cFFFFD100/writs accept|r  turn off (or back on) opening and accepting writs, handing them in, and handing in Sealed crates")
     Print("  |cFFFFD100/writs autofly|r  turn on (or off) flying to the next stop when you talk to the guide's flight master"
@@ -1168,6 +1169,7 @@ SlashCmdList.WRITPATH = function(msg)
       .. ((WritPathChar and WritPathChar.noHearth) and " |cFFAAAAAA(off now)|r" or ""))
     Print("  |cFFFFD100/writs safe|r  turn on (or off) Safe routing for this character: no customers or roads with mobs more than 5 levels above you"
       .. ((WritPathChar and WritPathChar.safe) and " |cFFAAAAAA(on now)|r" or ""))
+  elseif msg == "done" then WritPath_PrintWritsDone()
   elseif msg == "runs" then WritPath_RunReport()
   elseif msg == "hearth" then
     local on = WritPathChar and WritPathChar.noHearth   -- off now: turn it on

@@ -4,8 +4,8 @@ A World of Warcraft: Forever addon for Craftsman's Writs (Durotar Supply and Log
 
 - **Plan:** set a rep target and get the cheapest set of writs to reach it, the fastest, and the optimized mix of
   the two, starting from the
-  writs you have and priced from WritPath's own auction house scan (or Auctionator's), each writ once a day (the game's
-  limit). With no target, it plans just the writs you have, in the shortest hand-in order.
+  writs you have and priced from WritPath's own auction house scan (or Auctionator's), each writ once (writs are
+  one-time quests). With no target, it plans just the writs you have, in the shortest hand-in order.
 - **Guided route:** a RestedXP-style step list with flight paths, zone crossings and boats. The walks between stops
   follow [Shortest Path Forever](https://www.curseforge.com/wow/addons/shortest-path-forever)'s journeys, on real
   roads and around cliffs and water.
@@ -74,11 +74,14 @@ version is out (it hears it from friends, guild or group members who already hav
    planner. The guide window's header has the same buttons: map icon = Plan, bag icon = Report,
    red X = Clear.
 
-### The daily limit: each writ once a day
+### Each writ once, ever
 
-The game lets you hand in each writ once a day. A customer takes as many *different* writs as you bring, so
-writs for the same customer are handed in at one stop. A second copy of a writ you've already handed in today
-waits for tomorrow.
+Since WoW: Forever's writ update, each writ is a one-time quest (they were daily). Journeyman writs give 175 rep,
+Expert 225 and Artisan 300; Expert writs need level 20 and Artisan writs level 35. The planner leaves out writs
+you've handed in and writs above your level, and a copy of a writ you've already handed in is listed as one to
+sell. A customer takes as many *different* writs as you bring, so writs for the same customer are handed in at
+one stop. `/writs done` shows how many of each tier you've done and lists the rest; the planner shows the count
+too.
 
 ### Plan
 
@@ -103,7 +106,7 @@ Open the planner (map icon). There is one **Plan** button:
 3. Click a card to see its writs. "yours" means you already have it; a price means it has to be bought.
    Customers known only by their zone are included too: when their writ is opened on the way, its map pin gives
    the exact spot before you travel.
-4. If the target can't be reached today, the plan says how close you can get and why.
+4. If the target can't be reached, the plan says how close you can get and why.
 5. Click **Start route**. This sets the guide, starts tracking the plan's money, and makes the shopping list.
 
 ### Merchant's Favor: the cheapest Waylaid Crates
@@ -234,6 +237,7 @@ window's header Plan (map), Report (bag), Discord (its logo) and Clear (red X). 
 |---|---|
 | `/writs` | Show or hide the guide window |
 | `/writs plan` | Open the planner (writs for a rep target, or Merchant's Favor) |
+| `/writs done` | How many writs of each tier you've handed in, the rep the rest would give, and the ones still to do |
 | `/writs runs` | Your last runs: the planner's time estimate against your real travel and buying time |
 | `/writs accept` | Turn off (or back on) opening and accepting writs for you, handing them in at their customer, and handing Sealed crates in at the camp |
 | `/writs autofly` | Turn on (or off) taking the guide's flight when you talk to its flight master (the planner's Auto-fly box) |

@@ -2,14 +2,16 @@
 --  * customers: WritDB.lua, overridden by map pins learned in game (WritPathLearned)
 --  * prices:    Auctionator's last scan, read live (writ + requested items, minus what you already own)
 --  * picking:   cheapest gold per rep, plus travel time priced at "time worth" silver per minute;
---               each writ once a day (the game's daily limit is per writ: a customer takes any number of
---               different writs, 2026-11-20)
+--               each writ once, ever (one-time quests since WritPath 1.23.0; they were daily); a customer
+--               takes any number of different writs (2026-11-20)
 --  * route:     shortest order through the picked customers, then handed to the guide window
 -- /writs plan  opens the planner (a rep target plans what to buy; no target plans just the writs you have)
 
 local DB, CUST = WritPath_Writs, WritPath_Customers
 local REP = setmetatable({}, { __index = function(_, tier) return WritPath_RepFor(tier) end })   -- with your rep bonuses
-local POUCH_GUESS = { Journeyman = 1200, Expert = 6700, Artisan = 7456 }   -- copper, until your own log has some
+-- copper, until your own log has some: the old averages scaled to 1.23.0's higher pouches (up to 1g / 2g 50s / 6g,
+-- were 50s / 1g / 2g)
+local POUCH_GUESS = { Journeyman = 2400, Expert = 16750, Artisan = 22368 }
 local G, W_, Y = "|cFF00FF25", "|cFFFCDC00", "|cFF00BCD4"
 local function Print(msg) DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99WritPath|r " .. msg) end
 
@@ -255,8 +257,9 @@ end
 
 local function PouchAverage(tier)
   local sum, n = 0, 0
+  local since = WritPathMoney and WritPathMoney.oneTimeSince or 0   -- pouches from before writs went one-time paid less
   for _, e in ipairs(WritPathMoney and WritPathMoney.log or {}) do
-    if e.tier == tier and e.paid then sum, n = sum + e.paid, n + 1 end
+    if e.tier == tier and e.paid and (e.t or 0) >= since then sum, n = sum + e.paid, n + 1 end
   end
   return n > 0 and sum / n or POUCH_GUESS[tier]
 end
@@ -439,7 +442,8 @@ local function Candidates(zoneOnly)
     local rep = REP[w.tier]
     local c = Customer(id)
     local why
-    if Done(w.q) then why = "done today"
+    if Done(w.q) then why = "already handed in (each writ once)"
+    elseif WritPath_TooLow(w.tier) then why = ("needs level %d"):format(WritPath_TooLow(w.tier))
     elseif WritPathChar and WritPathChar.hold and WritPathChar.hold[id] then why = "held back (unticked)"
     elseif not c then why = "customer unknown"
     elseif not c.exact and not zoneOnly then why = "only the zone is known"
@@ -585,7 +589,7 @@ local function BestOrder(start, stops, quick, seed)   -- seed: an order you're o
   return out
 end
 
--- writs in your bags or quest log (not yet handed in today), in the best order
+-- writs in your bags or quest log (not handed in yet), in the best order
 local function PlanOwned(only, skipQuest, planned, ready, priced, seed)   -- priced: planning to buy (leave out what can't be had)   -- only: just these writ ids; skipQuest: a quest just handed in;
                                                      -- planned: the "only" writs count even if not bought yet;
                                                      -- ready: only writs you can hand in now (their item in your bags)
@@ -594,6 +598,9 @@ local function PlanOwned(only, skipQuest, planned, ready, priced, seed)   -- pri
   local owned = {}
   for id, w in pairs(DB) do
     if (planned or Count(id) > 0 or InLog(w.q)) and not Done(w.q) and w.q ~= skipQuest and (not only or only[id]) then owned[#owned + 1] = id end
+    if Done(w.q) and Count(id) > 0 and not only then   -- a copy of one you've handed in: it can't be used again
+      later[#later + 1] = { id = id, w = w, why = "already handed in, and each writ goes once: sell it" }
+    end
   end
   table.sort(owned, function(a, b)    -- higher rep first
     local ra, rb = REP[DB[a].tier] or 0, REP[DB[b].tier] or 0
@@ -602,7 +609,9 @@ local function PlanOwned(only, skipQuest, planned, ready, priced, seed)   -- pri
   end)
   for _, id in ipairs(owned) do
     local w, c = DB[id], Customer(id)
-    if not c then
+    if WritPath_TooLow(w.tier) then
+      later[#later + 1] = { id = id, w = w, why = ("needs level %d to hand in"):format(WritPath_TooLow(w.tier)) }
+    elseif not c then
       unknown[#unknown + 1] = { id = id, w = w, why = InLog(w.q) and "map pin not read yet" or "accept it so its map pin shows where it goes" }
     elseif not planned and WritPathChar and WritPathChar.hold and WritPathChar.hold[id]
            and not (only and WritPathNav and WritPathNav.planIds and WritPathNav.planIds[id]) then   -- (a route under way keeps its writs)
@@ -635,7 +644,7 @@ local function PlanOwned(only, skipQuest, planned, ready, priced, seed)   -- pri
 end
 
 -- what to buy for a rep target: your own writs first (already paid for, they count toward the target),
--- then writs to fill the rest (each writ once: the game's daily limit is per writ, not per customer); the
+-- then writs to fill the rest (each writ once, ever; a customer takes any number of different writs); the
 -- whole set in the best order.
 --   Cheapest: exact. A knapsack in steps of 25 rep over the writs for the least gold that reaches the target.
 --   Fastest:  starts from the quickest greedy pick (and from the cheapest set), then keeps swapping or
@@ -1028,7 +1037,7 @@ function PlanBothInner(target, zoneOnly, seedIds)
   Job.At(0.3)
   local fast
   if RepOf(cheapSet) < need then
-    -- the target is out of reach today: every writ has to be used, so there's nothing to choose
+    -- the target is out of reach: every writ has to be used, so there's nothing to choose
     -- between and the fastest plan is the same trip
     fast = cheap
   else
@@ -1052,7 +1061,7 @@ function PlanBothInner(target, zoneOnly, seedIds)
     local best = (fast.secs < cheap.secs) and fast or cheap
     cheap.route, cheap.secs, fast.route, fast.secs = best.route, best.secs, best.route, best.secs
   end
-  -- when the target can't be reached: the most rep today, and what holds it back
+  -- when the target can't be reached: the most rep there is, and what holds it back
   local function Ceiling(list) return RepOf(owned) + RepOf(list) end
   local short = { max = Ceiling(cands), withZone = (not zoneOnly) and Ceiling(Buyable(true)) or nil }
   cheap.short, fast.short = short, short
@@ -1824,7 +1833,7 @@ end
 
 local function ShortText(plan)
   local sh = plan.short or {}
-  local t = ("Short of %d: %d rep is the most you can do today (each writ once a day, only writs with a price and a known customer)."):format(plan.target, sh.max or plan.rep)
+  local t = ("Short of %d: %d rep is the most you can do now (each writ goes once, only writs with a price and a known customer)."):format(plan.target, sh.max or plan.rep)
   if sh.withZone and sh.withZone > (sh.max or 0) then
     t = t .. (" Tick \"Include customers known by zone only\" to reach up to %d."):format(sh.withZone)
   end
@@ -1961,10 +1970,10 @@ local function Show(plan, top)
     summary:SetText(favorSummary)
   elseif #plan.route == 0 then
     summary:SetText(W_ .. (plan.mine and (plan.owned == 0 and "No writs in your bags or quest log."
-      or "None of your writs can go today: see the lines above.")
-      or ("Nothing to plan: no writ with a known customer and an AH price is free today." .. WhyNone())) .. "|r")
+      or "None of your writs can go now: see the lines above.")
+      or ("Nothing to plan: no writ you haven't done has a known customer and an AH price." .. WhyNone())) .. "|r")
   elseif plan.mine then
-    summary:SetText(("%s%d writs today, %d rep|r · ~%d min · pouches ~%s%s"):format(G, #plan.route, plan.rep,
+    summary:SetText(("%s%d writs, %d rep|r · ~%d min · pouches ~%s%s"):format(G, #plan.route, plan.rep,
       Minutes(plan.secs + (ml and ml.secs or 0)), Coins(plan.pouches), plan.cost > 0 and (" · missing items " .. Coins(plan.cost)) or ""))
   else
     summary:SetText(("%s%d rep|r: %d yours + %d to buy · cost %s · ~%d min · net %s%s|r"):format(G, plan.rep,
@@ -2378,7 +2387,8 @@ function WritPath_PlannerStart(first)
       .. "2. Type a rep target and press " .. H .. "Plan|r. Leave it empty to plan just the writs you already have." .. NL
       .. "3. Pick " .. H .. "Cheapest|r or " .. H .. "Fastest|r and press " .. H .. "Start route|r: the shopping list opens at the"
       .. " auction house, and the guide takes you to each customer.")
-    introNote = GREY .. "Click Rep to plan Merchant's Favor instead (the cheapest Waylaid Crates).|r"
+    introNote = GREY .. WritPath_WritsDoneLine() .. " (/writs done lists them)." .. NL
+      .. "Click Rep to plan Merchant's Favor instead (the cheapest Waylaid Crates).|r"
   end
   Show({ route = {}, start = nil, pouches = 0, cost = 0, rep = 0, target = 0, secs = 0, intro = intro, introNote = introNote }, -62)
   current = nil   -- nothing planned: reopening the planner shows this again
@@ -2933,6 +2943,7 @@ walkLogin:SetScript("OnEvent", function() C_Timer.After(60, function() WritPath_
 WritPath_PlannerInternals = { Job = Job, Shown = function() return current end, LearnTurnin = LearnTurnin, NoteTurnin = NoteTurnin, BuyList = BuyList, PriceAgeText = function() return PriceAge(current) end, Scroll = scroll, Content = content, ApplySkin = ApplySkin, PlainLook = PlainLook, PlanBoth = PlanBoth, ShoppingFor = ShoppingFor, Plan = Plan, PlanOwned = PlanOwned, BestOrder = BestOrder, Steps = Steps, TravelSteps = TravelSteps, Travel = Travel, Customer = Customer, Candidates = Candidates, Learn = Learn, Room = Room, WarnRoom = WarnRoom }
 
 WritPath_PlannerInternals.StartRun, WritPath_PlannerInternals.RunTurnin = StartRun, RunTurnin   -- for tests
+WritPath_PlannerInternals.PouchAverage = PouchAverage   -- for tests
 WritPath_PlannerInternals.Go = function(plan) current = plan; local h = rawget(goBtn, "_s_OnClick") or goBtn:GetScript("OnClick"); h(goBtn) end
 WritPath_ReplanFromBags = WritPath_Timed("replanning (bags)", WritPath_ReplanFromBags)
 

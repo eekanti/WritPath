@@ -18,7 +18,10 @@ WritPath_Timed = WritPath_Timed or function(_, fn) return fn end
 
 -- rep a writ gives, by tier, with your bonuses (1.22.8): Diplomat, a WoW: Forever legacy talent (2% a rank, read from
 -- its text), and the human racial Diplomacy (10%). Kept for 30 s: the planner asks for it in its inner loops.
-local WRIT_REP = { Journeyman = 75, Expert = 125, Artisan = 200 }
+-- 1.23.0: WoW: Forever made writs one-time quests (each writ once, ever), raised their rep (was 75 / 125 / 200) and
+-- gave Expert and Artisan writs a level requirement.
+local WRIT_REP = { Journeyman = 175, Expert = 225, Artisan = 300 }
+local WRIT_LEVEL = { Expert = 20, Artisan = 35 }
 local DIPLOMAT, DIPLOMACY = 1225485, 20599
 local repMult, repAt = nil, -100
 function WritPath_RepBonus()
@@ -38,6 +41,52 @@ end
 function WritPath_RepFor(tier)
   local r = WRIT_REP[tier]
   return r and math.floor(r * WritPath_RepBonus()) or nil
+end
+-- the level a writ of this tier needs, when you're below it (nil: you can hand it in)
+function WritPath_TooLow(tier)
+  local need = WRIT_LEVEL[tier]
+  local lvl = UnitLevel and UnitLevel("player") or 0
+  return need and (lvl or 0) > 0 and lvl < need and need or nil
+end
+-- each writ once, ever: how many of each tier you've handed in, out of how many, and the rep the rest would give
+local TIERS = { "Journeyman", "Expert", "Artisan" }
+function WritPath_WritsDone()
+  local by, left = {}, {}
+  for _, t in ipairs(TIERS) do by[t] = { done = 0, total = 0, rep = 0 } end
+  for id, w in pairs(WritPath_Writs or {}) do
+    local b = by[w.tier]
+    if b then
+      b.total = b.total + 1
+      if C_QuestLog.IsQuestFlaggedCompleted(w.q) then b.done = b.done + 1
+      else b.rep = b.rep + (WritPath_RepFor(w.tier) or 0); left[#left + 1] = id end
+    end
+  end
+  table.sort(left, function(x, y) return (WritPath_Writs[x].name or "") < (WritPath_Writs[y].name or "") end)
+  return by, left, TIERS
+end
+-- one line: "Writs done: Journeyman 10/45 · Expert 23/60 · Artisan 5/45 · 12,400 rep left"
+function WritPath_WritsDoneLine()
+  local by, _, tiers = WritPath_WritsDone()
+  local parts, rep = {}, 0
+  for _, t in ipairs(tiers) do
+    parts[#parts + 1] = ("%s %d/%d"):format(t, by[t].done, by[t].total); rep = rep + by[t].rep
+  end
+  local r = tostring(rep):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+  return ("Writs done: %s · %s rep left"):format(table.concat(parts, " · "), r)
+end
+-- /writs done: the count, then the writs you haven't handed in yet, by tier
+function WritPath_PrintWritsDone()
+  local P = function(m) DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99WritPath|r " .. m) end
+  P(WritPath_WritsDoneLine() .. " (each writ can be handed in once).")
+  local by, left, tiers = WritPath_WritsDone()
+  for _, t in ipairs(tiers) do
+    local names = {}
+    for _, id in ipairs(left) do if WritPath_Writs[id].tier == t then names[#names + 1] = WritPath_Writs[id].name end end
+    if #names > 0 then
+      local low = WritPath_TooLow(t)
+      P(("|cFFFFD100%s|r, %d left%s: %s"):format(t, #names, low and (" |cFFAAAAAA(needs level " .. low .. ")|r") or "", table.concat(names, ", ")))
+    end
+  end
 end
 
 -- an event's text, or nil when the game hid it as a secret (a chat line can be; comparing or matching one errors)
@@ -187,7 +236,7 @@ WritPath_Scan = Run   -- reads the map pins of accepted writs (done by itself as
 local PREFIX = "WritPath"
 -- the version, kept here as well as in WritPath.toc: the game reads the .toc only when it starts, so after an
 -- update and a /reload the .toc's number is still the old one (the release check makes sure the two match)
-WritPath_VERSION = "1.22.10"
+WritPath_VERSION = "1.23.0"
 local MINE = WritPath_VERSION
 local function Parts(v) local t = {}; for n in tostring(v):gmatch("%d+") do t[#t + 1] = tonumber(n) end; return t end
 local function Newer(a, b)   -- is version a newer than version b?
