@@ -831,15 +831,14 @@ ev:SetScript("OnEvent", WritPath_Timed("buyer events", function(_, event, a1, a2
       local id = a1.itemID
       if ours and not variants[id] and TooSoon(id, a1) then return end
       if ours and not variants[id] and (C_AuctionHouse.GetNumItemSearchResults(a1) or 0) == 0 and C_AuctionHouse.SendBrowseQuery then
-        -- nothing under the plain item: it may come with random suffixes. Browse by name for them.
+        -- nothing under the plain item: it may come with random suffixes. Browse by name for them, only for the item
+        -- on the button (1.23.5: an advance lookup's browse took the one browse slot, and the item you were on
+        -- searched on); one looked up in advance is browsed when you get to it
+        if not (waiting and state.it and state.it.id == id) then aheadWaiting = nil; return end
         local name = ItemName(id)
         -- no name yet (an empty one would browse the whole auction house), or the list's browse is still out (its
         -- answer would be taken for this one's): again in a moment
-        if not name or keyB.out then
-          if waiting and state.it.id == id then queued, waiting, holdUntil = true, false, GetTime() + 1.5
-          else aheadWaiting = nil end   -- looked up when you get to it
-          return
-        end
+        if not name or keyB.out then queued, waiting, holdUntil = true, false, GetTime() + 1.5; return end
         variants[id], browseFor = "browsing", id
         C_AuctionHouse.SendBrowseQuery({ searchString = name, sorts = {}, filters = {}, itemClassFilters = {} })
         return
@@ -943,8 +942,8 @@ ev:SetScript("OnUpdate", WritPath_Timed("buyer update", function()
     queued, waiting = true, false   -- no answer: the lookup was lost, ask again (the others first, if any wait)
     if browseFor == state.it.id then variants[browseFor], browseFor = nil, nil end
     if #ahead > 0 then holdUntil = GetTime() + 1 end
-  elseif keyB.want and keyB.On() and not waiting and not browseFor and not keyB.out and not state.hold and not Aiming()
-         and state.phase ~= "buying" and state.phase ~= "quote" and state.phase ~= "confirm" and Ready() then
+  elseif keyB.want and keyB.On() and not waiting and not queued and not browseFor and not keyB.out and not state.hold
+         and not Aiming() and state.phase ~= "searching" and state.phase ~= "buying" and state.phase ~= "quote" and state.phase ~= "confirm" and Ready() then
     keyB.Send()
   elseif MODERN and not waiting and not aheadWaiting and #ahead > 0 and not state.hold and not Aiming()
          and state.phase ~= "buying" and state.phase ~= "quote" and state.phase ~= "confirm" and Ready() then
