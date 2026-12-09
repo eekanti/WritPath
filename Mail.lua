@@ -450,7 +450,7 @@ function Update()
   if not want or (#todo == 0 and #waits == 0 and not job) then if btn then btn:Hide() end return end
   Build()
   btn:ClearAllPoints()
-  if MailFrame and MailFrame.IsShown and MailFrame:IsShown() then btn:SetPoint("TOP", MailFrame, "BOTTOM", 0, -4) else btn:SetPoint("CENTER", UIParent, "CENTER", 0, -220) end
+  if MailFrame and MailFrame.IsShown and MailFrame:IsShown() then btn:SetPoint("TOP", MailFrame, "BOTTOM", 0, -104) else btn:SetPoint("CENTER", UIParent, "CENTER", 0, -220) end
   local items = 0
   for _, t in ipairs(todo) do for _, x in ipairs(t.takes) do items = items + x[2] end end
   btn:SetText(job and "Collecting... (click to stop)"
@@ -460,14 +460,60 @@ function Update()
 end
 M.Update = Update
 
+-- (1.23.8) Mailbox stops fit the bag room you had when they were laid out: full bags, one writ per stop. When your
+-- free slots (less the 2 kept spare) would now carry at least one more writ and its item than the biggest stop ahead
+-- takes, the rest of the route is laid out again, so the stops take more at a time. It needs no record of the room the
+-- route was planned with (so a route planned before this works too), and it isn't done again until 4 more slots are
+-- free. Away from the mailbox, out of combat, never on a flight.
+local REGROUP = 4
+-- the mailbox stops ahead: how many, and the most bag slots one of them fills
+function M.StopsAhead()
+  local route = WritPath_CurrentRoute and WritPath_CurrentRoute()
+  if not route then return 0, 0 end
+  local n, most = 0, 0
+  for i = (WritPathNav and WritPathNav.step) or 1, #route do
+    local d = route[i].done
+    if d and d.mail and not (WritPathNav.manual or {})[i] then
+      n = n + 1
+      local slots = 0
+      for _, e in ipairs(d.mail) do slots = slots + 1 + (e.req and math.ceil((e.n or 1) / Stack(e.req)) or 0) end
+      most = math.max(most, slots)
+    end
+  end
+  return n, most
+end
+local regroupFree, regroupAt = nil, 0
+local function Regroup()
+  if not (WritPath_RouteActive and WritPath_RouteActive() and WritPath_RerouteNow) then return end
+  if isOpen or job or (InCombatLockdown and InCombatLockdown()) or (UnitOnTaxi and UnitOnTaxi("player")) then return end
+  if WritPathNav and WritPathNav.noMailStops then return end
+  local free = Free()
+  if not free or GetTime() - regroupAt < 30 then return end
+  if regroupFree and free - regroupFree < REGROUP then return end   -- tried with about this much room already
+  local n, most = M.StopsAhead()
+  if n < 2 or free - RESERVE < most + 2 then return end
+  regroupFree, regroupAt = free, GetTime()
+  Print(("%d bag slots free: the mailbox stops ahead are laid out again to take more at a time."):format(free))
+  WritPath_RerouteNow("more bag room")
+end
+M.Regroup = Regroup   -- for tests
+function M.ResetRegroup() regroupFree, regroupAt = nil, 0 end   -- for tests
+local regroupSoon = false
+local function RegroupSoon()
+  if regroupSoon then return end
+  regroupSoon = true
+  C_Timer.After(3, function() regroupSoon = false; Regroup() end)
+end
+
 local f, acc = CreateFrame("Frame"), 0
 for _, e in ipairs({ "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE", "BAG_UPDATE_DELAYED", "MAIL_FAILED" }) do pcall(f.RegisterEvent, f, e) end
 f:SetScript("OnEvent", WritPath_Timed("mailbox", function(_, event)
   if event == "MAIL_SHOW" then isOpen = true; LearnBox(); M.Read(); Update()
-  elseif event == "MAIL_CLOSED" then isOpen = false; if job then Stop("Mailbox closed: collecting stopped.") end; Update()
+  elseif event == "MAIL_CLOSED" then isOpen = false; if job then Stop("Mailbox closed: collecting stopped.") end; Update(); RegroupSoon()
   elseif event == "MAIL_INBOX_UPDATE" then if isOpen then M.Read(); Update() end
   elseif event == "MAIL_FAILED" then if job and job.id then Stop("The mailbox refused: collecting stopped.") end
-  elseif isOpen then Update() end
+  elseif isOpen then Update()
+  elseif event == "BAG_UPDATE_DELAYED" then RegroupSoon() end
 end))
 f:SetScript("OnUpdate", WritPath_Timed("mailbox collecting", function(_, e)
   if not job then return end
