@@ -89,6 +89,27 @@ function WritPath_PrintWritsDone()
   end
 end
 
+-- a writ's item tooltip: a red line at the bottom when you've already handed that writ in (each writ once, ever)
+function WritPath_WritTooltip(tip, id)
+  local w = id and WritPath_Writs and WritPath_Writs[id]
+  if w and w.q and C_QuestLog.IsQuestFlaggedCompleted(w.q) then
+    tip:AddLine("This writ has been completed", 1, 0.2, 0.2); tip:Show()
+  end
+end
+if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+  TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tip, data)
+    local id = data and data.id
+    if issecretvalue and issecretvalue(id) then return end
+    if tip and tip.AddLine then WritPath_WritTooltip(tip, id) end
+  end)
+elseif GameTooltip and GameTooltip.HookScript then
+  local function OnItem(tip)
+    local link = tip.GetItem and select(2, tip:GetItem())
+    WritPath_WritTooltip(tip, link and tonumber(link:match("item:(%d+)")))
+  end
+  for _, tip in ipairs({ GameTooltip, ItemRefTooltip }) do if tip then tip:HookScript("OnTooltipSetItem", OnItem) end end
+end
+
 -- an event's text, or nil when the game hid it as a secret (a chat line can be; comparing or matching one errors)
 function WritPath_Text(v)
   if issecretvalue and issecretvalue(v) then return nil end
@@ -236,7 +257,7 @@ WritPath_Scan = Run   -- reads the map pins of accepted writs (done by itself as
 local PREFIX = "WritPath"
 -- the version, kept here as well as in WritPath.toc: the game reads the .toc only when it starts, so after an
 -- update and a /reload the .toc's number is still the old one (the release check makes sure the two match)
-WritPath_VERSION = "1.23.9"
+WritPath_VERSION = "1.23.10"
 local MINE = WritPath_VERSION
 local function Parts(v) local t = {}; for n in tostring(v):gmatch("%d+") do t[#t + 1] = tonumber(n) end; return t end
 local function Newer(a, b)   -- is version a newer than version b?
