@@ -1868,21 +1868,28 @@ local function ItemCount(id)
   return (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(id)) or (GetItemCount and GetItemCount(id)) or 0
 end
 local function KnowsSpell(id) return (IsPlayerSpell and IsPlayerSpell(id)) or (IsSpellKnown and IsSpellKnown(id)) or false end
-local function Left(start, dur)
-  if not start or start == 0 or not dur or dur <= 1.5 then return 0 end   -- 1.5: just the global cooldown
-  return math.max(0, start + dur - GetTime())
+-- seconds left on a cooldown, and its length. The game can hand back a "secret" start and duration (in combat):
+-- those can't be compared, so the end time last read for that spell or item stands in, and the length is unknown.
+local cdEnds = {}
+local function Left(key, start, dur)
+  if issecretvalue and (issecretvalue(start) or issecretvalue(dur)) then
+    return math.max(0, (cdEnds[key] or 0) - GetTime()), nil
+  end
+  if not start or start == 0 or not dur or dur <= 1.5 then cdEnds[key] = nil; return 0, dur end   -- 1.5: just the global cooldown
+  cdEnds[key] = start + dur
+  return math.max(0, start + dur - GetTime()), dur
 end
 local function SpellLeft(id)
   if C_Spell and C_Spell.GetSpellCooldown then
     local c = C_Spell.GetSpellCooldown(id)
-    if type(c) == "table" then return Left(c.startTime, c.duration), c.duration end
+    if type(c) == "table" then return Left("s" .. id, c.startTime, c.duration) end
   end
-  if GetSpellCooldown then local s, d = GetSpellCooldown(id); return Left(s, d), d end
+  if GetSpellCooldown then return Left("s" .. id, GetSpellCooldown(id)) end
   return 0
 end
 local function ItemLeft(id)
   local f = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
-  if f then local s, d = f(id); return Left(s, d), d end
+  if f then return Left("i" .. id, f(id)) end
   return 0
 end
 -- cooldowns as the game shows them while they run (talents and gear change them), else the usual ones
