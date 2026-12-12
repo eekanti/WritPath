@@ -125,7 +125,7 @@ local function Build()
   panel:SetMovable(true); panel:EnableMouse(true); panel:RegisterForDrag("LeftButton")
   panel:SetScript("OnDragStart", panel.StartMoving); panel:SetScript("OnDragStop", function() Dragged() end)
   -- right-click: back to its place beside the AH window
-  panel:SetScript("OnMouseUp", function(_, b) if b == "RightButton" and WritPathNav then WritPathNav.buyerAt = nil; Dock() end end)
+  panel:SetScript("OnMouseUp", function(_, b) if b == "RightButton" and WritPathNav then WritPathNav.buyerAt, WritPathNav.buyerFree = nil, nil; Dock() end end)
   title = Text(panel, "GameFontNormal", W - 40); title:SetPoint("TOPLEFT", 10, -9)
   closeBtn = CreateFrame("Button", nil, panel, "UIPanelCloseButton"); closeBtn:SetSize(20, 20); closeBtn:SetPoint("TOPRIGHT", -3, -3)
   closeBtn:SetScript("OnClick", function() panel:Hide() end)
@@ -136,7 +136,7 @@ local function Build()
   bar:EnableMouse(true); bar:RegisterForDrag("LeftButton"); bar:RegisterForClicks("RightButtonUp")
   bar:SetScript("OnDragStart", function() panel:StartMoving() end)
   bar:SetScript("OnDragStop", function() Dragged() end)
-  bar:SetScript("OnClick", function(_, b) if b == "RightButton" and WritPathNav then WritPathNav.buyerAt = nil; Dock() end end)
+  bar:SetScript("OnClick", function(_, b) if b == "RightButton" and WritPathNav then WritPathNav.buyerAt, WritPathNav.buyerFree = nil, nil; Dock() end end)
   bar.grip = bar:CreateTexture(nil, "OVERLAY"); bar.grip:SetSize(14, 14); bar.grip:SetPoint("RIGHT", -2, -1)
   bar.grip:SetTexture("Interface/CURSOR/UI-Cursor-Move"); bar.grip:SetAlpha(0.6)
   bar:SetScript("OnEnter", function(self)
@@ -211,14 +211,24 @@ end
 function Dock()
   local ah = AHFrame()
   local o = WritPathNav and WritPathNav.buyerAt
+  -- the AH window not really on screen (a UI suite showing its own, 1.23.12): where you dragged it, else at the left
+  if not WritPath_OnScreen(ah) then
+    local f = WritPathNav and WritPathNav.buyerFree
+    panel:ClearAllPoints()
+    if f then panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", f.x, f.y) else panel:SetPoint("LEFT", UIParent, "LEFT", 40, 0) end
+    return
+  end
   panel:ClearAllPoints()
-  if ah then panel:SetPoint("TOPLEFT", ah, "TOPRIGHT", o and o.x or 6, o and o.y or -24)
-  else panel:SetPoint("LEFT", UIParent, "LEFT", 40, 0) end
+  panel:SetPoint("TOPLEFT", ah, "TOPRIGHT", o and o.x or 6, o and o.y or -24)
 end
 function Dragged()   -- keep the spot you dropped it at, still tied to the AH window
   panel:StopMovingOrSizing()
   local ah = AHFrame()
   local l, t = panel:GetLeft(), panel:GetTop()
+  if not WritPath_OnScreen(ah) then   -- nothing to tie it to: keep the spot itself
+    if l and t then WritPathNav = WritPathNav or {}; WritPathNav.buyerFree = { x = math.floor(l + 0.5), y = math.floor(t + 0.5) } end
+    Dock(); return
+  end
   local r, at = ah and ah:GetRight(), ah and ah:GetTop()
   if not (l and t and r and at) then return end
   local k = (ah:GetEffectiveScale() or 1) / (panel:GetEffectiveScale() or 1)   -- the AH's points in the panel's scale
@@ -764,6 +774,8 @@ ev:SetScript("OnEvent", WritPath_Timed("buyer events", function(_, event, a1, a2
   if event == "AUCTION_HOUSE_SHOW" then
     ahOpen = true
     WritPath_BuyerOpen(false)
+    -- once more a moment later: a UI suite may move the AH window away after the game shows it (1.23.12)
+    C_Timer.After(0.3, function() if ahOpen and panel then Dock() end end)
   elseif event == "AUCTION_HOUSE_CLOSED" then
     ahOpen = false
     queued, waiting, aheadWaiting, ahead = false, false, nil, {}

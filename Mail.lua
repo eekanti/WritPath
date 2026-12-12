@@ -427,7 +427,7 @@ function M.Busy() return job ~= nil end
 local function Build()
   if btn then return end
   btn = CreateFrame("Button", "WritPathCollect", UIParent, "UIPanelButtonTemplate")
-  btn:SetSize(250, 24); btn:SetFrameStrata("HIGH"); btn:Hide()
+  btn:SetSize(250, 24); btn:SetFrameStrata("HIGH"); btn:SetClampedToScreen(true); btn:Hide()
   btn:SetScript("OnClick", function() M.Collect() end)
   btn:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetText("WritPath: collect")
@@ -454,7 +454,8 @@ function Update()
   if not want or (#todo == 0 and #waits == 0 and not job) then if btn then btn:Hide() end return end
   Build()
   btn:ClearAllPoints()
-  if MailFrame and MailFrame.IsShown and MailFrame:IsShown() then btn:SetPoint("TOP", MailFrame, "BOTTOM", 0, -104) else btn:SetPoint("CENTER", UIParent, "CENTER", 0, -220) end
+  -- below the mail window, or mid-screen when it isn't really on screen (a UI suite showing its own, 1.23.12)
+  if WritPath_OnScreen(MailFrame) then btn:SetPoint("TOP", MailFrame, "BOTTOM", 0, -104) else btn:SetPoint("CENTER", UIParent, "CENTER", 0, -220) end
   local items = 0
   for _, t in ipairs(todo) do for _, x in ipairs(t.takes) do items = items + x[2] end end
   btn:SetText(job and "Collecting... (click to stop)"
@@ -510,9 +511,19 @@ local function RegroupSoon()
 end
 
 local f, acc = CreateFrame("Frame"), 0
-for _, e in ipairs({ "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE", "BAG_UPDATE_DELAYED", "MAIL_FAILED" }) do pcall(f.RegisterEvent, f, e) end
-f:SetScript("OnEvent", WritPath_Timed("mailbox", function(_, event)
+for _, e in ipairs({ "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE", "BAG_UPDATE_DELAYED", "MAIL_FAILED",
+                     "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" }) do pcall(f.RegisterEvent, f, e) end
+-- the game ending the mailbox interaction counts as closing it too: a UI suite with its own mail window can keep
+-- MAIL_CLOSED from coming, and the Collect button stayed on screen after you walked off (1.23.12)
+local MAILBOX = Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.MailInfo
+f:SetScript("OnEvent", WritPath_Timed("mailbox", function(_, event, a1)
+  if event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" then
+    if not (isOpen and MAILBOX and a1 == MAILBOX) then return end
+    event = "MAIL_CLOSED"
+  end
   if event == "MAIL_SHOW" then isOpen = true; LearnBox(); M.Read(); Update()
+    -- once more a moment later: a UI suite may move the mail window away after the game shows it
+    if C_Timer then C_Timer.After(0.3, function() if isOpen then Update() end end) end
   elseif event == "MAIL_CLOSED" then isOpen = false; if job then Stop("Mailbox closed: collecting stopped.") end; Update(); RegroupSoon()
   elseif event == "MAIL_INBOX_UPDATE" then if isOpen then M.Read(); Update() end
   elseif event == "MAIL_FAILED" then if job and job.id then Stop("The mailbox refused: collecting stopped.") end

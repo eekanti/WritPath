@@ -107,7 +107,7 @@ local function Build()
   grip:EnableMouse(true); grip:RegisterForDrag("LeftButton"); grip:RegisterForClicks("RightButtonUp")
   grip:SetScript("OnDragStart", function() panel:StartMoving() end)
   grip:SetScript("OnDragStop", function() S.Dragged() end)
-  grip:SetScript("OnClick", function(_, b) if b == "RightButton" then WritPathNav = WritPathNav or {}; WritPathNav.scanAt = nil; S.Dock() end end)
+  grip:SetScript("OnClick", function(_, b) if b == "RightButton" then WritPathNav = WritPathNav or {}; WritPathNav.scanAt, WritPathNav.scanFree = nil, nil; S.Dock() end end)
   grip:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_NONE"); GameTooltip:ClearAllPoints()
     GameTooltip:SetPoint("TOPRIGHT", panel, "TOPLEFT", -4, 0); GameTooltip:SetText("Move")
@@ -429,11 +429,19 @@ function S.Dock()
   local ah = AuctionHouseFrame or AuctionFrame
   local o = WritPathNav and WritPathNav.scanAt
   panel:ClearAllPoints()
-  if ah then panel:SetPoint("BOTTOMRIGHT", ah, "TOPRIGHT", o and o.x or 0, o and o.y or 4) else panel:SetPoint("CENTER") end
+  if WritPath_OnScreen(ah) then panel:SetPoint("BOTTOMRIGHT", ah, "TOPRIGHT", o and o.x or 0, o and o.y or 4); return end
+  -- the AH window not really on screen (a UI suite showing its own, 1.23.12): where you dragged it, else top middle
+  local f = WritPathNav and WritPathNav.scanFree
+  if f then panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", f.x, f.y) else panel:SetPoint("TOP", UIParent, "TOP", 0, -60) end
 end
 function S.Dragged()
   panel:StopMovingOrSizing()
   local ah = AuctionHouseFrame or AuctionFrame
+  if not WritPath_OnScreen(ah) then   -- nothing to tie it to: keep the spot itself
+    local l, t = panel:GetLeft(), panel:GetTop()
+    if l and t then WritPathNav = WritPathNav or {}; WritPathNav.scanFree = { x = math.floor(l + 0.5), y = math.floor(t + 0.5) } end
+    S.Dock(); return
+  end
   local r, b = panel:GetRight(), panel:GetBottom()
   local ar, at = ah and ah:GetRight(), ah and ah:GetTop()
   if r and b and ar and at then
@@ -465,6 +473,7 @@ ev:SetScript("OnEvent", WritPath_Timed("scanner events", function(_, event, a1)
     Build(); S.Dock()
     if phase.kind == "done" or phase.kind == "fail" then phase = { kind = "idle" } end
     panel:Show(); Render()
+    C_Timer.After(0.3, function() if panel:IsShown() then S.Dock() end end)   -- a UI suite may move the AH away (1.23.12)
   elseif event == "AUCTION_HOUSE_CLOSED" then
     if panel then panel:Hide() end
     feed = nil   -- the scan's auctions can't be read with the auction house closed

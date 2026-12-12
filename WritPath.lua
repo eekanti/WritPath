@@ -89,6 +89,21 @@ function WritPath_PrintWritsDone()
   end
 end
 
+-- (1.23.12) is a stock window WritPath sits beside (the mailbox, the auction house) really on screen? UI suites like
+-- Daylight UI keep it open but move it off the screen (or make it see-through) and show their own window instead;
+-- docked to it, WritPath's button and panels went off the screen with it. Most of it in view, and not see-through.
+function WritPath_OnScreen(f)
+  if not (f and f.IsShown and f:IsShown() and f.GetLeft) then return false end
+  if f.GetEffectiveAlpha and (f:GetEffectiveAlpha() or 1) < 0.05 then return false end
+  local l, r, t, b = f:GetLeft(), f:GetRight(), f:GetTop(), f:GetBottom()
+  if not (l and r and t and b) or r - l < 1 or t - b < 1 then return false end
+  local s = (f.GetEffectiveScale and f:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+  local W, H = UIParent:GetWidth(), UIParent:GetHeight()
+  local w = math.min(r * s, W) - math.max(l * s, 0)
+  local h = math.min(t * s, H) - math.max(b * s, 0)
+  return w >= 0.6 * (r - l) * s and h >= 0.6 * (t - b) * s
+end
+
 -- a writ's item tooltip: a red line at the bottom when you've already handed that writ in (each writ once, ever)
 function WritPath_WritTooltip(tip, id)
   local w = id and WritPath_Writs and WritPath_Writs[id]
@@ -257,7 +272,7 @@ WritPath_Scan = Run   -- reads the map pins of accepted writs (done by itself as
 local PREFIX = "WritPath"
 -- the version, kept here as well as in WritPath.toc: the game reads the .toc only when it starts, so after an
 -- update and a /reload the .toc's number is still the old one (the release check makes sure the two match)
-WritPath_VERSION = "1.23.11"
+WritPath_VERSION = "1.23.12"
 local MINE = WritPath_VERSION
 local function Parts(v) local t = {}; for n in tostring(v):gmatch("%d+") do t[#t + 1] = tonumber(n) end; return t end
 local function Newer(a, b)   -- is version a newer than version b?
