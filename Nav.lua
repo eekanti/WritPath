@@ -249,6 +249,24 @@ function WritPath_JourneyCancel()
   journey.key, journey.mine = nil, false
 end
 function WritPath_JourneyState() return journey end   -- for tests
+-- its guidance, asked at most 5 times a second (1.23.13). Its answer converts every bend of its walk to map
+-- coordinates, so it costs more the longer the walk: asked every frame, 1.3 ms a frame on a long one. Its point only
+-- moves when you pass a bend or the walk is redrawn, so a fifth of a second late is never noticed.
+journey.EVERY = 0.2
+journey.Guide = WritPath_Timed("guide arrow: its guidance", function(api)
+  local now = GetTime()
+  if not journey.guideAt or now - journey.guideAt >= journey.EVERY or now < journey.guideAt then
+    local ok, g = pcall(api.Guidance)
+    journey.guideAt, journey.guide = now, ok and type(g) == "table" and g or false
+  end
+  return journey.guide
+end)
+-- is Shortest Path Forever following WritPath's journey right now (its guidance is WritPath's)?
+function journey.Ours()
+  local api = journey.mine and JourneyAPI()
+  local g = api and journey.Guide(api)
+  return g and g.owner == OWNER or false
+end
 -- the point Shortest Path Forever's guidance aims at on its walk to `at` ({ map, x, y, label }), or nil
 -- "Stop 3 of 9: Juo", as the step window numbers its steps: under both arrows (Shortest Path Forever shows it as the
 -- stop's tooltip line, under its arrow and its arrival pin) (1.19.4)
@@ -268,6 +286,7 @@ local function JourneyTarget(at)
     local ok, started = pcall(api.NavigateRoute, OWNER, stops, { policy = "walking" })
     if ok and started then
       journey.key, journey.mine, journey.failed = key, true, nil
+      journey.guideAt = nil   -- a new stop: its guidance asked afresh
       -- A journey already going to this spot (resumed after a /reload, started before the stop line existed) is
       -- taken over as it stands, without the line or the stop number. Sent again by its owner now, the same stop
       -- only relabels it (no new search), and the line shows (1.19.4).
@@ -275,12 +294,17 @@ local function JourneyTarget(at)
     else journey.failed = key end
   end
   if journey.key ~= key then return nil end
-  local ok, g = pcall(api.Guidance)
-  local p = ok and type(g) == "table" and g.owner == OWNER and g.point
+  local g = journey.Guide(api)
+  local p = g and g.owner == OWNER and g.point
   if not (p and p.map and p.x and p.y) then return nil end
+  -- (1.23.13) on its walk, as on WritPath's own (WalkTarget): the arrow aims 25 yards further along it from where you
+  -- are on it, at the middle of the stretch 15 to 45 yards ahead. Its point alone moves on only within 25 yards of a
+  -- bend: ridden past one off its line (a corner cut), it stayed behind you and the arrow turned round.
   local t = journey.target or {}
-  t[1], t[2], t[3], t[4] = p.map, p.x * 100, p.y * 100, at[4]
   journey.target = t
+  local a = journey.Along(g.waypoints, g.index)
+  if a then t[1], t[2], t[3], t[4] = a[1], a[2], a[3], at[4]; return t end
+  t[1], t[2], t[3], t[4] = p.map, p.x * 100, p.y * 100, at[4]
   return t
 end
 
@@ -324,6 +348,60 @@ end
 local CARROT = 25                    -- yards ahead along the path
 local SMOOTH_FROM, SMOOTH_TO = 15, 45   -- yards ahead: the stretch of path whose middle the arrow points at
 local SEEK_BACK, SEEK_AHEAD = 20, 100   -- yards of path behind and ahead of your progress searched for where you are
+journey.CARROT, journey.SMOOTH = CARROT, { SMOOTH_FROM, SMOOTH_TO }   -- the same on Shortest Path Forever's walk
+-- the spot CARROT yards along Shortest Path Forever's walk (its guidance's waypoints, map 0-1) from where you are on
+-- it, smoothed like WalkTarget's: { map, x, y } in percent, or nil when you're not near it (its point leads then).
+-- Looked for from the bend before the one under way to LOOK_AHEAD bends past it (1.23.13).
+function journey.Along(wps, gi)
+  if not (type(wps) == "table" and type(gi) == "number" and wps[gi]) then return nil end
+  local pc, px, py = PlayerYds()
+  if not (pc and px) then return nil end
+  local seq, xy, cum = {}, {}, { 0 }
+  for k = math.max(1, gi - 1), math.min(#wps, gi + LOOK_AHEAD + 1) do
+    local q = wps[k]
+    if not (type(q) == "table" and q.map and q.x and q.y) then break end
+    local c, x, y = WorldYds({ q.map, q.x * 100, q.y * 100 })
+    if c ~= pc or not x then break end   -- another continent from here on: the bends so far
+    seq[#seq + 1] = { q.map, q.x * 100, q.y * 100 }
+    xy[#xy + 1] = { x, y }
+    local n = #xy
+    if n > 1 then cum[n] = cum[n - 1] + math.sqrt((x - xy[n - 1][1]) ^ 2 + (y - xy[n - 1][2]) ^ 2) end
+  end
+  if #seq < 2 then return nil end
+  local best, prog
+  for k = 1, #xy - 1 do
+    local ax, ay, bx, by = xy[k][1], xy[k][2], xy[k + 1][1], xy[k + 1][2]
+    local dx, dy = bx - ax, by - ay
+    local len2 = dx * dx + dy * dy
+    local t = len2 > 0 and math.max(0, math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) or 0
+    local d2 = (px - ax - t * dx) ^ 2 + (py - ay - t * dy) ^ 2
+    if not best or d2 < best then best, prog = d2, cum[k] + t * (cum[k + 1] - cum[k]) end
+  end
+  if not best or best > ON_ROAD * ON_ROAD then return nil end
+  local function At(arc)
+    for k = 1, #seq - 1 do
+      if arc <= cum[k + 1] then
+        local a, b = seq[k], seq[k + 1]
+        if a[1] ~= b[1] then return b, true end   -- into another map: the bend itself
+        local len = cum[k + 1] - cum[k]
+        local f = len > 0 and (arc - cum[k]) / len or 1
+        return { a[1], a[2] + (b[2] - a[2]) * f, a[3] + (b[3] - a[3]) * f }
+      end
+    end
+    return seq[#seq], true
+  end
+  local g, edge = At(prog + journey.CARROT)
+  if edge then return g end
+  -- the middle of the stretch 15 to 45 yards ahead, where its zigzags cancel out (all on one map)
+  local sx, sy, n = 0, 0, 0
+  for arc = prog + journey.SMOOTH[1], prog + journey.SMOOTH[2], 5 do
+    local q, e = At(arc)
+    if e or q[1] ~= g[1] then break end
+    sx, sy, n = sx + q[2], sy + q[3], n + 1
+  end
+  if n > 0 then return { g[1], sx / n, sy / n } end
+  return g
+end
 local function Line(pts)
   local l = walk.line
   if l and l.pts == pts then return l end
@@ -461,6 +539,7 @@ local function Target(s)
   if moved then s.wayI = i; SetWaypoint(s) end
   return w[i]
 end
+Target = WritPath_Timed("guide arrow: where to point", Target)   -- its own line in the CPU meter (1.23.13)
 function WritPath_ArrowTarget() local s = ROUTE[WritPathNav.step]; return s and Target(s) end   -- for tests
 
 ---------------------------------------------------------------- guide window
@@ -882,8 +961,10 @@ arrow:SetScript("OnUpdate", WritPath_Timed("guide arrow", function(self, e)
   local s = ROUTE[WritPathNav.step]; if not s then self:Hush(false); return end
   local g = Target(s)   -- where the arrow points: a road's next waypoint, along the ground path, or the step's spot
   if not g then self:SetAlpha(0) end
-  -- following WritPath's own journey in Shortest Path Forever: its arrow stands down, this one leads (Hush above)
-  self:Hush(g ~= nil and g == journey.target)
+  -- following WritPath's own journey in Shortest Path Forever: its arrow stands down, this one leads (Hush above).
+  -- (1.23.13) whatever this arrow points at: it was hushed only while both aimed at the same point, so on a road's
+  -- waypoint (or a moment without its guidance) its arrow came back on top of this one, two distances overlapping
+  self:Hush(g ~= nil and journey.Ours())
   if not g then return end
   self:Scale(); self:Place()
   local dist, angle = Vector(g)

@@ -172,7 +172,7 @@ WritPath_Data = {
     { 1440, 36.3, 50.2, "A", "Astranaar" },
     { 1440, 73.6, 60.9, "H", "Splintertree Post" },
     { 1439, 37.3, 43.7, "A", "Auberdine" },
-    { 1448, 34.8, 52.9, "H", "Bloodvenom Post" },
+    -- (1.23.13) no mailbox at Bloodvenom Post in Forever, though classic-db lists one there (checked in game)
     { 1452, 61.3, 38.6, "AH", "Everlook" },
     { 1451, 51.8, 38.0, "AH", "Cenarion Hold" },
     { 1438, 56.1, 58.4, "A", "Dolanaar" },

@@ -276,7 +276,8 @@ local function Secs(a, b)
   if not (a and b) then return 600 end
   local row = memo[a]; if not row then row = setmetatable({}, { __mode = "k" }); memo[a] = row end
   local t = row[b]
-  if not t then t = Travel.Time(a, b); row[b] = t; if Job.on then Job.Tick() end end
+  if not t then t = Travel.Time(a, b); row[b] = t; if Job.on then Job.Tick(true) end; return t end
+  if Job.on then Job.Tick() end
   return t
 end
 local function ResetMemo() memo = setmetatable({}, { __mode = "k" }) end
@@ -387,12 +388,17 @@ end
 -- the planning job (see Job above). It never pauses while a Quick plan is being made: quickOnly is shared, and
 -- something else planning in the pause would see it.
 Job.MS = 8   -- milliseconds of planning per frame
-function Job.Tick()
+-- heavy: just after work that can take milliseconds (a travel time worked out, which may search the whole travel map
+-- or rebuild it), the clock is read at once. Otherwise every 16th call: looked-up times are cheap. (1.23.13: read
+-- only every 16th call, 16 new travel times could pass between readings, and a re-plan's slice ran 209 ms, not 8.)
+function Job.Tick(heavy)
   if not Job.on or quickOnly then return end
   Job.n = Job.n + 1
-  if Job.n % 16 ~= 0 then return end
+  if not heavy and Job.n % 16 ~= 0 then return end
   if debugprofilestop and debugprofilestop() - Job.t0 > Job.MS then coroutine.yield() end
 end
+-- the travel map's searches pause inside a job too (Travel.lua's From; 1.23.13)
+Travel.Pause = function(heavy) if Job.on then Job.Tick(heavy) end end
 -- how far the job has got, 0 to 1, for the loading bar: Job.Span(lo, hi) says which part of the bar the next stage
 -- fills, Job.At(f) how far through that stage it is (the bar never goes back)
 Job.p, Job.lo, Job.hi = 0, 0, 1
@@ -414,6 +420,7 @@ function Job.Start(work, done)
   Job.keep = false   -- a job replaced mid-way may have left it set
   Job.p, Job.lo, Job.hi = 0, 0, 1
   local gen, co = Job.gen, coroutine.create(work)
+  Job.running = true
   Job.frame = Job.frame or CreateFrame("Frame")
   local function Step()
     Job.on, Job.t0, Job.n = true, debugprofilestop and debugprofilestop() or 0, 0
@@ -421,13 +428,18 @@ function Job.Start(work, done)
     Job.on = false
     if gen ~= Job.gen then return true end
     if not ok then
-      quickOnly, Job.keep = false, false
+      quickOnly, Job.keep, Job.running = false, false, false
       Job.frame:SetScript("OnUpdate", nil)
       if Job.onStep then Job.onStep(nil) end
       if geterrorhandler then geterrorhandler()(res) end
       return true
     end
-    if coroutine.status(co) == "dead" then Job.frame:SetScript("OnUpdate", nil); done(res); return true end
+    if coroutine.status(co) == "dead" then
+      Job.frame:SetScript("OnUpdate", nil); Job.running = false; done(res)
+      local nxt = Job.after; Job.after = nil   -- a re-plan that waited for this job (1.23.13)
+      if nxt and not Job.running then nxt() end
+      return true
+    end
     if Job.onStep then Job.onStep(Job.p) end
   end
   Job.frame:SetScript("OnUpdate", nil)
@@ -2602,7 +2614,7 @@ local function Sig(list, from)   -- the next few steps, as text, to tell whether
   for i = from, math.min(#list, from + 2) do t[#t + 1] = table.concat(list[i].lines or {}, "|") end
   return table.concat(t, "#")
 end
-local function Reroute(q, why, quiet)
+function Job.Reroute(q, why, quiet, route)
   if not (WritPathNav and WritPathNav.route and #WritPathNav.route > 0) then return end
   local left, onRoute, keep = {}, q == nil, nil
   for i, st in ipairs(WritPathNav.route) do
@@ -2622,6 +2634,7 @@ local function Reroute(q, why, quiet)
   local seed = {}
   for _, st in ipairs(WritPathNav.route) do if st.writ then seed[#seed + 1] = st.writ end end
   local plan = PlanOwned(left, q, nil, past, nil, seed)
+  if route and WritPathNav.route ~= route then return end   -- a new route while this was worked out: it stands
   if #plan.route == 0 then return end
   -- a re-plan keeps the order you're on unless the new one is clearly quicker (1.19.2: a mage told to teleport to
   -- Ironforge was sent somewhere else on landing, over and over, for a few seconds saved; 1.21.0: after a hand-in or a
@@ -2658,6 +2671,7 @@ local function Reroute(q, why, quiet)
     end
   end
   local steps = Steps(plan)
+  if route and WritPathNav.route ~= route then return end
   if keep then table.insert(steps, 2, keep) end
   -- a quiet re-plan (on entering a zone) leaves the route alone when the way ahead comes out the same
   if quiet and Sig(steps, 2) == Sig(WritPathNav.route, WritPathNav.step or 1) then return end
@@ -2677,6 +2691,16 @@ local function Reroute(q, why, quiet)
   Print(("%s%s: next %s (%s), %d writs left, ~%d min.%s"):format(kept and "Same order" or "Rerouted from here", why and (" (" .. why .. ")") or "",
     nxt.w.name, nxt.c.npc or MapName(nxt.c.map), #plan.route, math.floor((plan.secs or 0) / 60 + 0.5),
     #waiting > 0 and (" Left out until you have the item: " .. table.concat(waiting, ", ") .. ".") or ""))
+end
+-- (1.23.13) worked out a few milliseconds a frame (Job), like the Plan button's plans: all at once, a long route's
+-- re-plan froze the game for over a second (1,247 ms on a 120-stop route) after each hand-in, mailbox stop and new
+-- zone. It waits for a plan the window is making, and a route replaced meanwhile isn't overwritten.
+local function Reroute(q, why, quiet)
+  if not (WritPathNav and WritPathNav.route and #WritPathNav.route > 0) then return end
+  if Job.running then Job.after = function() Reroute(q, why, quiet) end; return end   -- the latest one waits
+  local route = WritPathNav.route
+  Job.onStep = nil   -- not the planner window's loading bar
+  Job.Start(function() Job.Reroute(q, why, quiet, route) end, function() end)
 end
 Reroute = WritPath_Timed("replanning", Reroute)
 -- with Shortest Path Forever, the ground distances from where you stand come first (a few seconds at most)

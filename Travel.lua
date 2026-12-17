@@ -648,19 +648,59 @@ function T.SafeWhy(c)
 end
 -- the extra seconds for a straight ride from a to b with Safe routing on: SAFE_COST when it passes mobs too high
 -- for you, else 0. (Only while the route map is built for Safe routing.)
+-- (1.23.13) each answer kept per pair of places (safeBad.pairs[a][b]), and each hex judged once under a number
+-- (safeBad.hex[inst][q * 2^20 + r]): a string name made for every sample, 40 yards apart, every ride the planner
+-- timed, made Safe routing many times slower
 local function UnsafeAlong(a, b)
   if not (builtSafe and a and b and a.wx and b.wx and a.inst == b.inst) then return 0 end
+  -- the ride's answer by its two end hexes (the travel map's places are the same at every build), either way round
+  local keep = T.safeHex
+  if not keep then keep = { level = builtLevel, hex = {} }; T.safeHex = keep end
+  keep.pairs = keep.pairs or {}
+  local pr = keep.pairs[a.inst]
+  if not pr then pr = {}; keep.pairs[a.inst] = pr end
+  local qa, ra = HexOf(a.wx, a.wy)
+  local qb, rb = HexOf(b.wx, b.wy)
+  local ia, ib = qa * 1048576 + ra, qb * 1048576 + rb
+  local pk = ia < ib and (ia .. "|" .. ib) or (ib .. "|" .. ia)
+  local v = pr[pk]
+  if v then return v end
+  local hexes = safeBad.hex or keep.hex
+  safeBad.hex = hexes
+  local hx = hexes[a.inst]
+  if not hx then hx = {}; hexes[a.inst] = hx end
+  v = 0
   local n = math.max(1, math.floor(Dist(a, b) / 40))
+  local last
   for i = 0, n do
     local t = i / n
-    local k = HexKey({ inst = a.inst, wx = a.wx + (b.wx - a.wx) * t, wy = a.wy + (b.wy - a.wy) * t })
-    local bad = safeBad[k]
-    if bad == nil then bad = Unsafe(DangerCell(k), builtLevel); safeBad[k] = bad end
-    if bad then return SAFE_COST end
+    local q, r = HexOf(a.wx + (b.wx - a.wx) * t, a.wy + (b.wy - a.wy) * t)
+    local id = q * 1048576 + r
+    if id ~= last then
+      last = id
+      local bad = hx[id]
+      if bad == nil then bad = Unsafe(DangerCell(a.inst .. ":" .. q .. ":" .. r), builtLevel); hx[id] = bad end
+      if bad then v = SAFE_COST; break end
+    end
   end
-  return 0
+  pr[pk] = v
+  return v
 end
 T.UnsafeAlong = UnsafeAlong
+-- a hex with something new seen in it: judged again for Safe routing next time (rides already timed keep theirs
+-- until the next re-plan builds the map again)
+function T.ForgetHex(key)
+  local keep = T.safeHex
+  if not (keep and type(key) == "string") then return end
+  local inst, q, r = key:match("^(.-):(%-?%d+):(%-?%d+)$")
+  if not inst then return end
+  local hx = keep.hex[inst] or keep.hex[tonumber(inst)]
+  local id = tonumber(q) * 1048576 + tonumber(r)
+  local old = hx and hx[id]
+  if old == nil then return end   -- never judged: no ride's answer depends on it
+  local now = Unsafe(DangerCell(key), keep.level)
+  if now ~= old then hx[id] = now; keep.pairs = nil end   -- its verdict changed: every ride is judged again
+end
 
 -- riding straight from one zone into another is only allowed when WritPath knows no roads for one of them:
 -- between two zones with known roads the way goes over a road, a boat or a flight (a straight line across a
@@ -753,6 +793,12 @@ end
 function T.Build()
   builtLevel = PlayerLevel()
   builtSafe, safeBad = T.SafeOn(), {}
+  -- (1.23.13) each hex's verdict stands from one build to the next at the same level (every re-plan rebuilds this
+  -- map, and judging the hexes afresh took over a second with Safe routing on); a hex with new mobs seen is judged
+  -- again (T.ForgetHex)
+  local keep = T.safeHex
+  if not (keep and keep.level == builtLevel) then keep = { level = builtLevel, hex = {} }; T.safeHex = keep end   -- and .pairs
+  safeBad.hex = keep.hex
   SetRide()
   hostileCity = UnitFactionGroup("player") == "Horde" and ALLIANCE_CITIES or HORDE_CITIES
   nodes, byZone, cache, roads = {}, {}, {}, {}
@@ -992,6 +1038,7 @@ local SHORT_RIDE = 200
 local function From(src, ground)
   local key = src.map .. ":" .. src.x .. ":" .. src.y .. (loose and ":loose" or "") .. (ground and ":ground" or "")
   if cache[key] then return cache[key] end
+  local ns = nodes   -- the map it searches: rebuilt during a pause (below), the search starts again on the new one
   local dist, prev, done = {}, {}, {}
   -- a binary heap of { time, node }: the road network can have many places
   local heap = {}
@@ -1023,7 +1070,11 @@ local function From(src, ground)
   -- start: ride to any known place on this continent; straight across a zone you haven't learned roads for
   -- costs a bit more, because the straight line may run into hills
   local open = {}
-  for _, n in ipairs(nodes) do
+  for _, n in ipairs(ns) do
+    if T.Pause then   -- (1.23.13) Safe routing checks each nearby place: a pause between them too
+      T.Pause()
+      if nodes ~= ns then if not nodes then T.Build() end; return From(src, ground) end
+    end
     if n.p.inst == src.inst and not (ground and Dist(src, n.p) > SHORT_RIDE) then
       local o = open[n.zone]
       if o == nil then o = Open(src.map, n.zone); open[n.zone] = o end
@@ -1042,6 +1093,12 @@ local function From(src, ground)
     local u, best = top[2], top[1]
     if not done[u] and best <= (dist[u] or math.huge) then
       done[u] = true
+      -- (1.23.13) a planning job pauses here too when its share of the frame is used up (T.Pause, set by Planner.lua):
+      -- one search over the whole travel map took 10 to 150 ms in game, more than a frame's share by itself
+      if T.Pause then
+        T.Pause()
+        if nodes ~= ns then if not nodes then T.Build() end; return From(src, ground) end
+      end
       -- landed from a flight: never take off again straight away. The game flies you from the first flight
       -- point to the last in one go, so a second takeoff only adds a stop (and a guessed flight time could
       -- otherwise make the stop look quicker: Nethergarde -> Farholde Keep -> Thelsamar)
@@ -1151,7 +1208,13 @@ function Time(a, b)
   if nodes and builtLevel ~= PlayerLevel() then T.Reset() end   -- a new level: danger is judged afresh
   if nodes and builtSafe ~= T.SafeOn() then T.Reset() end        -- Safe routing turned on or off
   if nodes and math.abs((MountSpeed() or DEFAULT_RIDE) - builtSpeed) > 0.3 then T.Reset() end   -- a faster (or slower) mount
-  if not nodes then T.Build() end
+  if not nodes then
+    -- (1.23.13) inside a planning job: a pause first if this frame's share is used up, so the rebuild (40 ms in
+    -- game, and it can't pause) starts a frame of its own, and a look at the clock straight after it
+    if T.Pause then T.Pause(true) end
+    if not nodes then T.Build() end
+    if T.Pause then T.Pause(true) end
+  end
   -- straight there, or over the known roads, ships and flights and then straight to the stop
   local best
   local walk = a.inst == b.inst and T.WalkYards(a, b)
@@ -1160,7 +1223,12 @@ function Time(a, b)
   if walk then best = walk / RIDE * math.max(Ride(a.map), Ride(b.map))
   elseif walk == false then best = nil       -- no way on foot: only roads, flights and ships
   else best = (a.inst == b.inst and Direct(a.map, b.map)) and Dist(a, b) / RIDE * (a.map == b.map and Ride(a.map) or UNKNOWN) or nil end
-  if best then best = best + UnsafeAlong(a, b) end   -- Safe routing (the walk is judged by its straight line)
+  local unsafe = best and UnsafeAlong(a, b) or 0
+  if best then best = best + unsafe end   -- Safe routing (the walk is judged by its straight line)
+  -- (1.23.13) the walk without OFFROAD, for a flight or a ship to beat: OFFROAD is there so a road beats the walk
+  -- beside it (1.18.0). Against a flight it made a 2800-yard ride from Gadgetzan to Torwa Pathfinder look 30% slower
+  -- than it is, so the flight to Marshal's Refuge (the other end of Un'Goro, and a ride back) won.
+  local walkHonest = walk and (walk / RIDE + unsafe) or nil
   local via
   local r = From(a)
   -- the ground way is known (Shortest Path Forever): a route that stays on the ground (roads, crossings, rides) beats
@@ -1193,12 +1261,18 @@ function Time(a, b)
       local o = open[n.zone]
       if o == nil then o = Open(b.map, n.zone); open[n.zone] = o end
       if o then
-        local ride = Dist(n.p, b) / RIDE * (n.zone == b.map and Ride(b.map) or UNKNOWN) + UnsafeAlong(n.p, b)
+        local ride = Dist(n.p, b) / RIDE * (n.zone == b.map and Ride(b.map) or UNKNOWN)
         local d = r.dist[n.i]
         if d and walk and not Carried(n.i) then d = nil end
-        if d and (not best or d + ride < best) then best, via, from = d + ride, n, r end
         local g = rg and Dist(n.p, b) <= SHORT_RIDE and rg.dist[n.i]
-        if g and (not best or g + ride < best) then best, via, from = g + ride, n, rg end
+        -- Safe routing's extra for passing mobs too high for you, only for a place that would win without it (it
+        -- can only add): checked for every place on the map, every leg timed, it made a plan 48 times slower (1.23.13)
+        local lo = math.min(d or math.huge, g or math.huge)
+        if lo < math.huge and (not best or lo + ride < best or (d and walkHonest and d + ride < walkHonest)) then
+          ride = ride + UnsafeAlong(n.p, b)
+          if d and (not best or d + ride < math.min(best, walkHonest or best)) then best, via, from = d + ride, n, r end
+          if g and (not best or g + ride < best) then best, via, from = g + ride, n, rg end
+        end
       end
     end
   end
@@ -1610,6 +1684,7 @@ local function RecordDeath(p)
   local lvl = PlayerLevel()
   cell.dl, cell.dh = math.min(cell.dl or lvl, lvl), math.max(cell.dh or lvl, lvl)   -- the levels of those who died here
   R.cells[key] = cell
+  T.ForgetHex(key)
 end
 T.Roads = Roads
 
@@ -1735,6 +1810,7 @@ local function RecordMobs(p, now)
   if lo then cell.l, cell.h = math.min(cell.l or lo, lo), math.max(cell.h or hi, hi) end
   if skull then cell.s = true end
   if elite then cell.e = true end
+  T.ForgetHex(key)
   local me = UnitFactionGroup("player") == "Horde" and "H" or "A"   -- who saw them: the other side's guards show up
   if not cell.f then cell.f = me elseif cell.f ~= me then cell.f = "AH" end
 end
